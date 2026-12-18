@@ -1,8 +1,15 @@
 # Agent 交接手册
 
-更新：2026-11-07（Asia/Seoul）。最新任务为推流队列积压停止及stream_unavailable；本节为当前状态，后文为历史。
+## 2026-12-19 · 虚拟机架 Phase 1 静态原型
 
-## 当前任务：广播发送队列积压
+- **COMPLETED**　Penpot「新建文件 3」的 Page 1 已保存版本「WJN · Phase 1 静态原型 · EXT 成组直连」（保存时修订 72）。12 张静态画板覆盖 P1.1–P1.6。先查看 02 三柜背板、03 同级柜和 06 拖动分镜。07、12 说明密集端口的对应关系。用户自行打开 Penpot。
+- **设计决定**　每个嵌套子图单独占柜，全部横向排列，机柜间通过 EXT 直接连接，父柜不增加代理条。左组 EXT-IN → SEND，右组 RETURN → EXT-OUT。短箭头表示内部通道关系，真实跳线一孔一线，允许从任一端拖出。旧工程音频分叉与汇入分别用分配型和汇合型兼容。
+- **PASS**　Penpot 文件校验问题数为 0，无交互和流程。13 组端口的标签、箭头和对齐关系已核对。主接线示例中的 41 条线、82 个端点匹配，四个 EXT-OUT 插孔初稿偏移 6 像素，修正后复核无偏移。正反面各 8 个设备区对齐，两侧导轨等距连续。44 个色板值与内置主题一致，9 个本地组件位于画板 11。检查证据见 [Phase 1 记录](WJN_RACK_VIEW_PHASE1.md)。
+- **范围与日志**　仅更新 `WJN_RACK_VIEW_DEVELOPMENT_PLAN.md`、`WJN_RACK_VIEW_PHASE1.md` 和本文件。无生产代码变动，未执行应用构建、实窗或 JACK 验证，未更新 build.log。生命周期测试 SKIPPED（Prohibited by user policy）。人工验收已跳过（用户指令），不计通过。UI 操作、字体、音频、性能与工程迁移仍待实现阶段验证。
+- **Git**　当前分支 `broadcast-system`，上游 `origin/broadcast-system`，本次设计据以核对源码的基线为 `5bfc5c3`。本节随阶段文档一同提交，交付时核对同名远端与本地 HEAD。工作区保留原有未跟踪的 .claude/、.omc/、需求原稿、midi_tools_node_ref/ 和 Furina 主题文件，不纳入本次提交。
+- **MANUAL/PENDING**　原型审阅未标为批准。用户仅授权当前静态设计。若补充设计意见，继续修改对应画板和记录。通过审阅且用户启动 Phase 2 后，才按[计划书](WJN_RACK_VIEW_DEVELOPMENT_PLAN.md)第 8 节 P2.1 开始。未发现未处理的静态检查错误。
+
+## 历史任务 · 广播发送队列积压（2026-11-07）
 
 - 用户截图源丢2048/过期288并报超队列预算停止，收听stream_unavailable。发现Worker每次唤醒仅读每流10ms，延迟调度下消费速率不足。生产Worker的离线真实网络RED（48kHz/256帧、20ms唤醒）丢43520/过期43200；未测量现场实际定时器间隔，不宣称现场必定20ms。
 - 最小修复src/bc/Service.cpp：每流每次唤醒最多10批，每批10ms，读空提前停；不变更100ms队列/时效、generation/连续性策略，不改JACK回调。新Develop/Broadcast/PumpProbe.cpp直接包含生产Worker实现，测试中设20ms，生产不加测试接口；CMake仅新增该探针目标，PumpTests.py经真实Rust/UDP/HTTP回归。
