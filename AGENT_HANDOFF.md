@@ -6,7 +6,7 @@
 - **设计决定**　每个嵌套子图单独占柜，全部横向排列，机柜间通过 EXT 直接连接，父柜不增加代理条。左组 EXT-IN → SEND，右组 RETURN → EXT-OUT。短箭头表示内部通道关系，真实跳线一孔一线，允许从任一端拖出。旧工程音频分叉与汇入分别用分配型和汇合型兼容。
 - **PASS**　Penpot 文件校验问题数为 0，无交互和流程。13 组端口的标签、箭头和对齐关系已核对。主接线示例中的 41 条线、82 个端点匹配，四个 EXT-OUT 插孔初稿偏移 6 像素，修正后复核无偏移。正反面各 8 个设备区对齐，两侧导轨等距连续。44 个色板值与内置主题一致，9 个本地组件位于画板 11。检查证据见 [Phase 1 记录](WJN_RACK_VIEW_PHASE1.md)。
 - **范围与日志**　仅更新 `WJN_RACK_VIEW_DEVELOPMENT_PLAN.md`、`WJN_RACK_VIEW_PHASE1.md` 和本文件。无生产代码变动，未执行应用构建、实窗或 JACK 验证，未更新 build.log。生命周期测试 SKIPPED（Prohibited by user policy）。人工验收已跳过（用户指令），不计通过。UI 操作、字体、音频、性能与工程迁移仍待实现阶段验证。
-- **Git**　当前分支 `broadcast-system`，上游 `origin/broadcast-system`，本次设计据以核对源码的基线为 `5bfc5c3`。本节随阶段文档一同提交，交付时核对同名远端与本地 HEAD。工作区保留原有未跟踪的 .claude/、.omc/、需求原稿、midi_tools_node_ref/ 和 Furina 主题文件，不纳入本次提交。
+- **Git**　源码核对基线为 `5bfc5c3`。设计文档提交 `dafa2118867e2dbc81fb9f6b40f509f0ae4e3881` 已推送至 `origin/broadcast-system`。已通过 `git ls-remote` 核实与当时本地 `broadcast-system` 一致，领先和落后均为 0。`git diff --check` 通过，交付文件无未提交改动。本条仅补记推送结果。保留工作区原有的工具目录、需求原稿、midi_tools_node_ref/ 和 Furina 主题文件。
 - **MANUAL/PENDING**　原型审阅未标为批准。用户仅授权当前静态设计。若补充设计意见，继续修改对应画板和记录。通过审阅且用户启动 Phase 2 后，才按[计划书](WJN_RACK_VIEW_DEVELOPMENT_PLAN.md)第 8 节 P2.1 开始。未发现未处理的静态检查错误。
 
 ## 历史任务 · 广播发送队列积压（2026-11-07）
