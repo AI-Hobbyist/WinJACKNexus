@@ -14,6 +14,8 @@
 #include <WinJACKNexus/Common/DigitalMixerProcessor.hpp>
 #include "WindowShowCounter.hpp"
 #include <QTest>
+#include <QHelpEvent>
+#include <QToolTip>
 #include <WinJACKNexus/UI/ApplicationSettings.hpp>
 #include <QPainter>
 #include <chrono>
@@ -591,6 +593,8 @@ int main(int argc, char **argv)
             run.midiPanels();
         else if (app.arguments().contains("--focus-wire"))
             run.wireFocus();
+        else if (app.arguments().contains("--numbered"))
+            run.numberedPorts();
         else if (app.arguments().contains("--hardware"))
             run.rearHardware();
         else if (app.arguments().contains("--scale"))

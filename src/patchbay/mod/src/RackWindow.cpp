@@ -147,6 +147,10 @@ struct Jack
     bool muted{};
     int captionWidth{};
     bool hasCaption = true;
+    QRect captionRect() const
+    {
+        return {center.x() - captionWidth / 2, center.y() - 34, captionWidth, 18};
+    }
 };
 
 struct ControlKey
@@ -434,7 +438,7 @@ struct RackWindow::Impl
     void submit(const Wire &wire, bool connect);
     void history(bool redo);
     bool emptySpace(QPoint pos) const;
-    std::optional<Endpoint> atSocket(QPoint pos) const;
+    std::optional<Endpoint> atSocket(QPoint pos, bool includeCaption = false) const;
     std::optional<WireId> atWire(QPoint pos) const;
     std::optional<Wire> pair(const Endpoint &a, const Endpoint &b) const;
     QString explain(const Endpoint &port) const;

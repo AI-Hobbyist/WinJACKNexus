@@ -373,3 +373,9 @@ SF2 Loader、数字调音台、独立 Meterbridge 探针、系统音频及 MIDI 
 用户指定仅清理所给测试工程中 DigitalMixer 的 8 路 MONITOR 共 34 条旧接线，包含 16 条在线目标和 18 条离线目标。先备份，保留设备、参数和其余 63 条连接，重新加载后由用户手动接线。此选择只针对该文件，其他工程仍按原规则自动插入分线器。修复主图刷新时将两端在线且现场已断开的旧线重新合入快照的问题，继续保留离线恢复及一孔一线校验。
 
 - PASS。工程原件备份及 34 条接线差异核对见 `build/rack-monitor-clean.log`，Release 构建见 `build/rack-monitor-build.log`。用清理后工程的临时副本执行 `--monitor-project`，主图 8 路拖接、占用校验、删除一条现场快照记录后刷新及重新拖接通过。Windows 实窗 68 项、1 次显示，见 `build/rack-monitor-reconnect-ui.log` 和 `build/rack-images-monitor-reconnect/monitor-reconnected.png`。只验证离线画布和快照合并，未向 JACK 发送接线命令。测试接线不写回用户工程。
+
+### 追加修复 · 分线器声道顺序和背板编号
+
+主图分线器按当前配置的分组和声道顺序排列，保留已有端口 ID、句柄和接线。背板 IN、OUT 分别从 1 编号，普通接续面板延续编号，分线器保留 B01 等分组标题并在组内编号，Rack I/O 外部和内部插孔共用编号。悬停数字或插孔显示真实端口名，保留别名与连接信息。前面板保持原有标签。
+
+Release 定向编译通过（build/rack-numbered-build.log）。模拟保留立体声端口后追加 7.1 声道的快照，校验分配、汇合两种排序和 ID。Windows 实窗验证数字和插孔提示，79 项通过（build/rack-numbered-ui.log）。200% 缩放下覆盖接续面板和 49 个 MIDI 插孔，88 项通过（build/rack-numbered-scale-ui.log）。未接入现场 JACK。生命周期测试 SKIPPED (Prohibited by user policy)。

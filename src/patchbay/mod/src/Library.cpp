@@ -2168,6 +2168,23 @@ void preserveOfflineJackRecords(const Snapshot& previous,
 class PatchbayNode;
 PatchbayNode* livePatchbayNode = nullptr;
 
+void orderSplitterPorts(Snapshot &snapshot, const std::string &client,
+                        const WinJACKNexus::Common::SplitterConfig &config)
+{
+    // JACK retains the original stereo ports when new channels are appended.
+    const auto ordered = config.ports();
+    std::unordered_map<std::string, std::uint32_t> order;
+    for (std::uint32_t i = 0; i < ordered.size(); ++i)
+        order.emplace(ordered[i].name, i);
+    for (auto &port : snapshot.ports)
+    {
+        if (port.clientId != client)
+            continue;
+        if (const auto it = order.find(port.name); it != order.end())
+            port.ordinal = it->second;
+    }
+}
+
 bool isDigitalMixerModule(const QString& path)
 {
     return QFileInfo(path).fileName().compare(QStringLiteral("mod_digital_mixer.dll"), Qt::CaseInsensitive) == 0;
@@ -3261,7 +3278,17 @@ public:
 				preserveLoadedModuleClients(previousSnapshot, snapshot, loadedModuleNodes_);
 				preserveOfflineJackRecords(previousSnapshot, snapshot, reboundClients);
 				for (const auto& node : loadedModuleNodes_) {
-					if (!isDigitalMixerModule(node->modulePath()) || !node->hasClient()) continue;
+					if (!node->hasClient()) continue;
+                    const auto type = QFileInfo(node->modulePath()).completeBaseName().toLower();
+                    if (type == "mod_signal_splitter" || type == "mod_signal_sum" ||
+                        type == "mod_midi_splitter" || type == "mod_midi_sum")
+                    {
+                        const auto data = QJsonDocument::fromJson(QByteArray::fromStdString(node->settingsJson()));
+                        if (const auto config = WinJACKNexus::Common::readSplitterSettings(data.object()))
+                            orderSplitterPorts(snapshot, node->clientId(), *config);
+                        continue;
+                    }
+                    if (!isDigitalMixerModule(node->modulePath())) continue;
 					WinJACKNexus::Common::DigitalMixerState mixerState;
 					if (!mixerState.loadJson(QByteArray::fromStdString(node->settingsJson()))) continue;
 					std::unordered_map<std::string, std::uint32_t> portOrder;

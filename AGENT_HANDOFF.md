@@ -1,5 +1,11 @@
 # Agent 交接手册
 
+## 2026-12-19 · 分线器端口顺序与背板编号
+
+- COMPLETED。broadcast-system 基线 77ff5b7。修改接线盘 Library、RackSession、RackWindow、RackRear、RackWiring，RackViewTests 与 RackScaleChecks，机架计划和指南。仅修改显示顺序、编号和悬停信息。
+- Release 定向编译通过（build/rack-numbered-build.log）。模拟保留立体声端口后追加 7.1 声道的快照，校验分配、汇合两种排序和 ID。Windows 实窗验证数字和插孔提示，79 项通过（build/rack-numbered-ui.log）。200% 缩放下覆盖接续面板和 49 个 MIDI 插孔，88 项通过（build/rack-numbered-scale-ui.log）。未接入现场 JACK。生命周期测试 SKIPPED (Prohibited by user policy)。
+- 记录时待提交上述文件、推送并核对远端，随后生成 WinJACKNexus-Port-Order-Overlay.zip，仅替换 mod_patchbay.dll。原有未跟踪文件保留，生产目录和工程未修改。
+
 ## 2026-12-19 · MONITOR 主图重新接线
 
 - **COMPLETED**　分支 `broadcast-system` 基线 `7217e70`。按确认备份测试工程，移除 8 路 MONITOR 的 34 条旧接线，其余 63 条及设备参数未改。原件备份后缀为 `.before-monitor-34.bak`，文件未纳入版本库。应用中已有的旧工程勿回存覆盖清理后的文件。

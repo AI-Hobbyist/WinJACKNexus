@@ -282,9 +282,9 @@ void Session::visit(PatchbayCanvas *owner, const QString &path, int depth, const
             QString caption;
             const auto label = interfaceLabel(port.type, port.name, &caption);
             cabinet.boundary.sockets.push_back(
-                {{parentId, external}, label, port.kind, !send, true, port.portId, caption});
+                {{parentId, external}, label, port.kind, !send, true, port.portId, caption, port.name});
             cabinet.boundary.sockets.push_back(
-                {{id, port.portId}, label, port.kind, send, true, port.portId, caption});
+                {{id, port.portId}, label, port.kind, send, true, port.portId, caption, port.name});
         }
         for (const auto &node : nodes)
         {
@@ -312,7 +312,9 @@ void Session::visit(PatchbayCanvas *owner, const QString &path, int depth, const
                          port.kind,
                          port.direction == Core::Direction::output,
                          device.online && port.alive,
-                         port.id});
+                         port.id,
+                         {},
+                         QString::fromStdString(port.name)});
             cabinet.devices.push_back(std::move(device));
         }
         if (record != records.end())

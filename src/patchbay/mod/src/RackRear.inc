@@ -341,31 +341,10 @@ void RackWindow::Impl::paintRearSockets(QPainter &p, const Strip &strip)
                                                       : style.in;
         if (jack.hasCaption)
         {
-            const int w = jack.captionWidth;
-            auto text = portCaption(port);
-            if (device.plugin == "mod_midi_spilit")
-                text = port.output ? QString::number(jack.index + 1) : QStringLiteral("IN");
-            else if (device.plugin == "mod_midi_matrix")
-                text = (port.output ? QStringLiteral("O") : QStringLiteral("I")) +
-                       QString::number(jack.index + 1);
-            else if (mixerDevice(device) && port.output)
-            {
-                if (text.startsWith("Master_"))
-                    text = "M-" + text.mid(7);
-                else if (text.startsWith("Monitor_"))
-                    text = "Mon" + text.mid(8);
-                else if (text.startsWith("AUX1_") || text.startsWith("AUX2_"))
-                    text = "A" + text.mid(3, 1) + text.mid(5);
-            }
-            else if (device.plugin == "mod_vst_host")
-            {
-                if (midi && text.startsWith("midi_in_"))
-                    text = "M" + text.mid(8);
-                else if (text.isEmpty() || text == "Input" || text == "Output")
-                    text = QString::number(jack.index + 1);
-            }
-            label(p, QRect(center.x() - w / 2, center.y() - 34, w, 18), text,
-                  midi ? style.cableMidi : style.text, Face::readout, Qt::AlignCenter);
+            const int index = strip.groups.empty() || midi ? jack.index
+                                                           : jack.index % splitters.at(strip.key).channels;
+            label(p, jack.captionRect(), QString::number(index + 1), midi ? style.cableMidi : style.text,
+                  Face::readout, Qt::AlignCenter);
         }
         const qreal radius = style.socketRadius;
         if (physical)

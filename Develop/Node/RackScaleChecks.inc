@@ -1,4 +1,57 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+    void numberedPorts()
+    {
+        root = addCabinet(main, QStringLiteral("7.1"));
+        split = insert(root, "mod_signal_splitter");
+        sum = insert(root, "mod_signal_sum");
+        const auto context = root->sceneContext().id;
+        for (bool merge : {false, true})
+        {
+            Common::SplitterConfig config;
+            config.sum = merge;
+            const auto stereo = config.ports();
+            config.channels = 8;
+            const auto expected = config.ports();
+            Patchbay::Core::Snapshot snapshot;
+            for (const auto &bank : {stereo, expected})
+                for (const auto &pin : bank)
+                {
+                    if (std::any_of(snapshot.ports.begin(), snapshot.ports.end(),
+                                    [&](const auto &p) { return p.name == pin.name; }))
+                        continue;
+                    auto &p = snapshot.ports.emplace_back();
+                    p.clientId = "split";
+                    p.id = std::to_string(pin.id);
+                    p.name = pin.name;
+                    p.ordinal = std::uint32_t(snapshot.ports.size() - 1);
+                }
+            orderSplitterPorts(snapshot, "split", config);
+            for (const auto &p : snapshot.ports)
+                expect(p.ordinal < expected.size() && expected[p.ordinal].name == p.name &&
+                           std::to_string(expected[p.ordinal].id) == p.id,
+                       "stereo expansion keeps port identity in branch and channel order");
+            expect(session
+                       ->request(context, merge ? sum : split,
+                                 {{"op", "set"}, {"config", Common::splitterSettings(config)}})
+                       .value("ok")
+                       .toBool(),
+                   "configure 7.1 banks");
+        }
+        showRack(context, 900, 960);
+        rack->setRear(true);
+        settle();
+        const auto point = center(endpoint(root, port(root, split, true, 10)));
+        for (const auto pos : {point, point - QPoint(0, 25)})
+        {
+            QHelpEvent tip(QEvent::ToolTip, pos, rack->mapToGlobal(pos));
+            QApplication::sendEvent(rack, &tip);
+            expect(QToolTip::text().contains("B02 Out C"), "socket and number identify the same port");
+            QToolTip::hideText();
+            QTest::qWait(350);
+        }
+        capture(rack, "numbered-ports");
+    }
+
     void rearHardware()
     {
         root = addCabinet(main, QStringLiteral("舞台"));

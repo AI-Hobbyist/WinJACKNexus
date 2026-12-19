@@ -64,7 +64,7 @@ void RackWindow::Impl::cancel()
     q->update();
 }
 
-std::optional<Endpoint> RackWindow::Impl::atSocket(QPoint pos) const
+std::optional<Endpoint> RackWindow::Impl::atSocket(QPoint pos, bool includeCaption) const
 {
     if (!rear || !viewport().contains(pos))
         return {};
@@ -77,6 +77,8 @@ std::optional<Endpoint> RackWindow::Impl::atSocket(QPoint pos) const
     {
         if (!jack.visible || !jack.viewport.contains(pos))
             continue;
+        if (includeCaption && jack.hasCaption && jack.captionRect().contains(pos))
+            return key;
         const auto distance = QLineF(pos, jack.center).length();
         if (distance <= nearest)
         {
@@ -181,6 +183,8 @@ QString RackWindow::Impl::explain(const Endpoint &key) const
     auto text = session->describe(key);
     if (socket)
     {
+        if (!socket->portName.isEmpty() && socket->portName != socket->label)
+            text += "  ·  " + socket->portName;
         const auto it = jacks.find(key);
         if (it != jacks.end() && it->second.owner.device == "@io")
         {
@@ -728,7 +732,7 @@ bool RackWindow::Impl::tooltip(QHelpEvent *event)
             text = session->describe(marker.key);
     if (text.isEmpty())
     {
-        if (auto port = atSocket(event->pos()))
+        if (auto port = atSocket(event->pos(), true))
         {
             text = explain(*port);
             if (session->connection(*port))

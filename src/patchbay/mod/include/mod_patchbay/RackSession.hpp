@@ -44,6 +44,7 @@ struct Socket
     bool online = true;
     Id meterPort;
     QString shortLabel;
+    QString portName;
     bool operator==(const Socket &) const = default;
 };
 
