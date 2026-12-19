@@ -37,7 +37,13 @@
                        .toBool(),
                    "configure 7.1 banks");
         }
-        showRack(context, 900, 960);
+        showRack(context, 1408, 740);
+        const QPoint meter(129, 190);
+        QHelpEvent meterTip(QEvent::ToolTip, meter, rack->mapToGlobal(meter));
+        QApplication::sendEvent(rack, &meterTip);
+        expect(QToolTip::text() == "Sub Graph Audio In 1", "meter shows only its port name");
+        QToolTip::hideText();
+        settle(350);
         rack->setRear(true);
         settle();
         const auto point = center(endpoint(root, port(root, split, true, 10)));
@@ -45,7 +51,7 @@
         {
             QHelpEvent tip(QEvent::ToolTip, pos, rack->mapToGlobal(pos));
             QApplication::sendEvent(rack, &tip);
-            expect(QToolTip::text().contains("B02 Out C"), "socket and number identify the same port");
+            expect(QToolTip::text() == "B02 Out C", "socket and number identify the same port");
             QToolTip::hideText();
             QTest::qWait(350);
         }

@@ -161,19 +161,19 @@
         for (int ch = 0; ch < 2; ++ch)
             expect(dsp.audio(dsp.slot(boundary(root, "audio_out", ch)))[0] > 0, "continuous DSP output");
         capture(rack, "rack-recovered");
-        const auto tooltip = [&](QPoint at, const QString &name, const QString &pair) {
+        const auto tooltip = [&](QPoint at, const QString &name) {
             QHelpEvent tip(QEvent::ToolTip, at, rack->mapToGlobal(at));
             QApplication::sendEvent(rack, &tip);
             const auto text = QToolTip::text();
             report(text);
-            expect(text.contains(name) && text.contains(pair), "real name and rack I/O pair");
+            expect(text == name, "only the rack I/O port name");
             QToolTip::hideText();
             settle(320);
         };
-        tooltip({129, 154}, "Sub Graph Audio In 1", "EXT-IN → SEND");
-        tooltip({129, 190}, "Sub Graph Audio In 1", "EXT-IN → SEND");
-        tooltip({237, 195}, "Sub Graph MIDI In 1", "EXT-IN → SEND");
-        tooltip({477, 234}, "Sub Graph Audio Out 1", "RETURN → EXT-OUT");
+        tooltip({129, 154}, "Sub Graph Audio In 1");
+        tooltip({129, 190}, "Sub Graph Audio In 1");
+        tooltip({237, 195}, "Sub Graph MIDI In 1");
+        tooltip({477, 234}, "Sub Graph Audio Out 1");
         sampleClock.stop();
     }
 

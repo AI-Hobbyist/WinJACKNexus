@@ -743,36 +743,33 @@ bool RackWindow::Impl::tooltip(QHelpEvent *event)
 {
     if (!session || drag)
         return false;
+    const auto portName = [this](const Endpoint &key) -> QString {
+        if (const auto *port = session->socket(key))
+            return port->portName.isEmpty() ? port->label : port->portName;
+        return {};
+    };
     QString text;
     if (!rear)
     {
         for (const auto &[rect, key] : ioMeters)
             if (rect.contains(event->pos()))
-                if (const auto *port = session->socket(key))
-                {
-                    text = explain(key) + "\n" +
-                           (port->output ? QStringLiteral("RETURN → EXT-OUT") : QStringLiteral("EXT-IN → SEND"));
-                    break;
-                }
-        if (text.isEmpty())
-            return false;
+            {
+                text = portName(key);
+                break;
+            }
     }
     else
     {
         for (const auto &marker : markers)
             if (marker.rect.contains(event->pos()))
-                text = session->describe(marker.key);
-    }
-    if (text.isEmpty())
-    {
-        if (auto port = atSocket(event->pos(), true))
+                text = portName(marker.key);
+        if (text.isEmpty())
         {
-            text = explain(*port);
-            if (session->connection(*port))
-                text += "\n" + rackText("rack.altDrag", "Alt + drag to rotate the plug");
+            if (auto port = atSocket(event->pos(), true))
+                text = portName(*port);
+            else if (auto wire = atWire(event->pos()))
+                text = session->describe(wire->first) + "\n→ " + session->describe(wire->second);
         }
-        else if (auto wire = atWire(event->pos()))
-            text = session->describe(wire->first) + "\n→ " + session->describe(wire->second);
     }
     if (text.isEmpty())
         return false;

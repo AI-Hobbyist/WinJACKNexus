@@ -1,5 +1,11 @@
 # Agent 交接手册
 
+## 2026-12-19 · 机架端口提示简化
+
+- COMPLETED。broadcast-system 基于 1c21185，随本节单独提交推送，提交号由 build/WinJACKNexus-Rack-Port-Names-Overlay.manifest.json 记录。仅涉及 RackWiring.inc、RackScaleChecks.inc、RackVstChecks.inc、计划和指南及本记录，保留其他未跟踪文件。
+- 端口、编号、远端标记和 I/O 表头提示只取端口名，空名取标签。保留线缆与操作说明。Release PASS 见 build/rack-tooltip-build.log，Windows 实窗 PASS 见 build/rack-tooltip-ui.log 80 项及 build/rack-tooltip-meter.log 65 项。远端标记未单独实测。生命周期测试 SKIPPED (Prohibited by user policy)。
+- 生产目录未写入。下一步由用户退出后覆盖 mod_patchbay.dll，人工验收已跳过（用户指令）。
+
 ## 2026-12-19 · 机柜分组、参数恢复、信号负载和节点图拖线
 
 - COMPLETED。broadcast-system 基于 32f5076，本节随本次单一交付提交，推送后以 origin/broadcast-system 和 build/WinJACKNexus-Rack-Parameter-Recovery-Overlay.manifest.json 核对提交。仅纳入本次跟踪文件，原未跟踪资源保留。
