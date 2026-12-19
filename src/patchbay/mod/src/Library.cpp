@@ -2598,9 +2598,11 @@ public:
                                            name.isEmpty() ? patchText("graph.defaultName", "Rack") : name);
                 breadcrumbs->request();
 			};
+            auto *quickRackMenu = new QMenu(window_);
+            quickRackMenu->menuAction()->setVisible(false);
 			auto removeSubGraph =
                 std::make_shared<std::function<bool(PatchbayCanvas *, const std::string &, bool)>>();
-            *removeSubGraph = [this, canvas, breadcrumbs, canvasTabs, subGraphCanvases,
+            *removeSubGraph = [this, canvas, breadcrumbs, canvasTabs, subGraphCanvases, quickRackMenu,
                                subGraphPorts](PatchbayCanvas *parentCanvas, const std::string &subGraphId,
                                               bool deleting) {
                 if (parentCanvas == nullptr)
@@ -2707,6 +2709,7 @@ public:
                     }
                     iterator = subGraphCanvases->erase(iterator);
                 }
+                quickRackMenu->menuAction()->setVisible(!subGraphCanvases->empty());
                 for (auto iterator = subGraphPorts->begin(); iterator != subGraphPorts->end();)
                 {
                     if (belongsToSubTree(iterator->first))
@@ -2729,7 +2732,7 @@ public:
 			auto configureCanvasInteractions = std::make_shared<std::function<void(PatchbayCanvas*)>>();
 			auto openSubGraph = std::make_shared<std::function<void(PatchbayCanvas*, const std::string&)>>();
 			const std::weak_ptr<std::function<void(PatchbayCanvas*, const std::string&)>> openSubGraphWeak = openSubGraph;
-			*openSubGraph = [rack, canvas, canvasTabs, subGraphCanvases, subGraphPorts, restoredSubGraphs,
+			*openSubGraph = [rack, canvas, canvasTabs, subGraphCanvases, subGraphPorts, restoredSubGraphs, quickRackMenu,
                              refreshNodeLibrary, updateSubGraphTabTitle, removeSubGraph, openSubGraphWeak,
                              createModuleNode, configureCanvasInteractions,
                              this](PatchbayCanvas *parentCanvas, const std::string &subGraphId) {
@@ -3152,6 +3155,7 @@ public:
                                           : context.title;
                 const auto tabIndex = canvasTabs->addTab(childCanvas, tabTitle);
 				subGraphCanvases->emplace(contextId, childCanvas);
+                quickRackMenu->menuAction()->setVisible(true);
 				canvasTabs->setCurrentIndex(tabIndex);
 			};
 			auto restoreSubGraphs = [canvas, canvasTabs, subGraphCanvases, restoredSubGraphs, clearSubGraphs, openSubGraph](const std::vector<PatchbaySubGraphProject>& projects) {
@@ -3255,7 +3259,6 @@ public:
                 window->activateWindow();
             };
             canvas->setRackOpenHandler([rack](const auto &id) { rack->openWindow("main/" + id, false); });
-            auto *quickRackMenu = new QMenu(window_);
             quickRackMenu->setObjectName("patchbay.quickRack");
             bindPatchText(quickRackMenu, "title", "rack.title", "Rack");
             QObject::connect(quickRackMenu, &QMenu::aboutToShow, rack,

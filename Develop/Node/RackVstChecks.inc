@@ -178,21 +178,82 @@
 
         UI::TrayController tray;
         tray.initializeFallback();
+        auto *settings = tray.addMenuAction(QStringLiteral("Settings"));
+        tray.setQuickAccessSettingsAction(settings);
         settle();
-        QToolButton *button{};
+        auto *bar = quickBar();
+        auto *entry = bar->findChild<QToolButton *>("quickAccessSettingsButton");
+        expect(entry && entry->isVisible() && entry->isEnabled() && entry->defaultAction() == settings,
+               "fallback bar retains settings");
+        expect(!vstVisible(bar), "subgraph VST2 and VST3 do not create an empty category");
+        captureQuickBar(bar, "quick-fallback");
+    }
+
+    void captureQuickBar(QWidget *bar, const QString &name)
+    {
+        const auto previous = QCursor::pos();
+        const auto screen = bar->screen()->geometry();
+        QCursor::setPos(screen.left() + 30, screen.top());
+        const bool expanded = QTest::qWaitFor([&] { return bar->geometry().top() == screen.top(); }, 1500);
+        if (expanded)
+            capture(bar, name);
+        QCursor::setPos(previous);
+        expect(expanded, "quick bar expanded at the top of the screen");
+    }
+
+    QWidget *quickBar()
+    {
         for (auto *widget : QApplication::topLevelWidgets())
-            if (widget->objectName() == "quickAccessBar")
-                for (auto *tool : widget->findChildren<QToolButton *>())
-                    if (tool->text() == "VST")
-                        button = tool;
-        expect(button && button->isVisible() && button->menu(), "quick bar VST button");
-        auto *menu = button->menu();
-        menu->popup(button->mapToGlobal(QPoint(0, button->height())));
-        settle(200);
-        expect(menu->isVisible() && menu->actions().size() == 1 && !menu->actions().front()->isEnabled(),
-               "subgraph VST2 and VST3 leave only the empty menu placeholder");
-        capture(menu, "quick-vst-main-only");
-        menu->close();
+            if (widget->objectName() == "quickAccessBar" && widget->isVisible())
+                return widget;
+        expect(false, "visible quick bar");
+        return nullptr;
+    }
+
+    bool vstVisible(QWidget *bar)
+    {
+        for (auto *tool : bar->findChildren<QToolButton *>())
+            if (tool->text() == "VST" && tool->isVisible())
+                return true;
+        return false;
+    }
+
+    void quickVisibility()
+    {
+        UI::TrayController tray;
+        expect(tray.initialize(), "Windows tray available");
+        auto *settings = tray.addMenuAction(QStringLiteral("Settings"));
+        tray.setQuickAccessSettingsAction(settings);
+        settle();
+        auto *bar = quickBar();
+        auto *entry = bar->findChild<QToolButton *>("quickAccessSettingsButton");
+        auto *picker = bar->findChild<QToolButton *>("quickAccessRackButton");
+        auto *devices = bar->findChild<QToolButton *>("quickAccessDevicesButton");
+        expect(entry && !entry->isVisible() && tray.contextMenu()->actions().contains(settings),
+               "normal mode keeps settings in tray only");
+        expect(picker && devices && !picker->isVisible() && !devices->isVisible() && !vstVisible(bar),
+               "empty categories hidden");
+        captureQuickBar(bar, "quick-empty");
+        root = addCabinet(main, QStringLiteral("Studio"));
+        const auto id = main->subGraphNodes().front().id;
+        UI::TrayController::setNodeGuiEntries({
+            {"test-vst", "VST3", "Studio FX", "Test FX", [] { return true; }},
+            {"test-audio", "Windows Native Driver", "Studio In", "WASAPI In", [] { return true; }}});
+        settle();
+        expect(picker->isVisible() && devices->isVisible() && vstVisible(bar),
+               "first entries show all categories");
+        const auto protocols = devices->menu()->actions();
+        expect(protocols.size() == 1 && protocols.first()->text() == "WASAPI" &&
+                   protocols.first()->menu()->actions().size() == 1,
+               "empty protocols and directions hidden");
+        captureQuickBar(bar, "quick-populated");
+        UI::TrayController::clearNodeGuiEntries();
+        showGraph(main);
+        main->selectNode(id);
+        expect(main->removeSelectedNodes(), "remove last rack");
+        settle();
+        expect(!picker->isVisible() && !devices->isVisible() && !vstVisible(bar),
+               "last entries removed hide categories");
     }
 
     void vst()

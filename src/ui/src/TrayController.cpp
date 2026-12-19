@@ -147,6 +147,7 @@ class QuickAccessBar final : public QFrame
         layout->addWidget(mixerButton_);
 
         systemDevicesButton_ = new Controls::IconActionButton(this);
+        systemDevicesButton_->setObjectName(QStringLiteral("quickAccessDevicesButton"));
         systemDevicesButton_->setText(hostText("quick.devices", "System devices"));
         systemDevicesButton_->setToolTip(
             hostText("quick.devices.help", "Open added WASAPI and MIDI device nodes"));
@@ -272,6 +273,8 @@ class QuickAccessBar final : public QFrame
     {
         settingsButton_->setDefaultAction(action);
         settingsButton_->setEnabled(action != nullptr);
+        settingsButton_->setVisible(action != nullptr);
+        recenterAfterLayout();
     }
 
     void retranslate()
@@ -314,18 +317,21 @@ class QuickAccessBar final : public QFrame
     {
         disconnect(rackMenuChanged_);
         rackButton_->setMenu(menu);
-        rackButton_->setVisible(menu != nullptr);
-        if (menu)
+        if (!menu)
         {
-            const auto updateTitle = [this, menu] {
-                rackButton_->setText(menu->title());
-                rackButton_->setToolTip(menu->title());
-                rackButton_->setAccessibleName(menu->title());
-                recenterAfterLayout();
-            };
-            rackMenuChanged_ = connect(menu->menuAction(), &QAction::changed, this, updateTitle);
-            updateTitle();
+            rackButton_->hide();
+            recenterAfterLayout();
+            return;
         }
+        const auto updateTitle = [this, menu] {
+            rackButton_->setVisible(menu->menuAction()->isVisible());
+            rackButton_->setText(menu->title());
+            rackButton_->setToolTip(menu->title());
+            rackButton_->setAccessibleName(menu->title());
+            recenterAfterLayout();
+        };
+        rackMenuChanged_ = connect(menu->menuAction(), &QAction::changed, this, updateTitle);
+        updateTitle();
     }
 
     void setEntries(const std::vector<TrayNodeGuiEntry> &entries)
@@ -387,14 +393,17 @@ class QuickAccessBar final : public QFrame
         rebuildSystemDevicesMenu(wasapiInputEntries, wasapiOutputEntries, midiInputEntries,
                                  midiOutputEntries);
 
-        auto *vstButton = new Controls::IconActionButton(this);
-        vstButton->setText(QStringLiteral("VST"));
-        vstButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
-        vstButton->setPopupMode(QToolButton::InstantPopup);
-        auto *vstMenu = new QMenu(vstButton);
-        addProjectEntries(vstMenu, vstEntries);
-        vstButton->setMenu(vstMenu);
-        contentLayout_->addWidget(vstButton);
+        if (!vstEntries.empty())
+        {
+            auto *vstButton = new Controls::IconActionButton(this);
+            vstButton->setText(QStringLiteral("VST"));
+            vstButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+            vstButton->setPopupMode(QToolButton::InstantPopup);
+            auto *vstMenu = new QMenu(vstButton);
+            addProjectEntries(vstMenu, vstEntries);
+            vstButton->setMenu(vstMenu);
+            contentLayout_->addWidget(vstButton);
+        }
 
         for (const auto &[category, projects] : groupedEntries)
         {
@@ -603,12 +612,9 @@ class QuickAccessBar final : public QFrame
     void addSystemDeviceDirectionMenu(QMenu *parent, const QString &direction,
                                       const EntryList &entries)
     {
-        auto *directionMenu = parent->addMenu(direction);
         if (entries.empty())
-        {
-            addNoRelatedEntriesAction(directionMenu);
             return;
-        }
+        auto *directionMenu = parent->addMenu(direction);
         for (const auto *entry : entries)
         {
             const auto name =
@@ -628,16 +634,23 @@ class QuickAccessBar final : public QFrame
         qDeleteAll(
             systemDevicesMenu_->findChildren<QMenu *>(QString{}, Qt::FindDirectChildrenOnly));
         systemDevicesMenu_->clear();
-        auto *wasapiMenu = systemDevicesMenu_->addMenu(QStringLiteral("WASAPI"));
-        addSystemDeviceDirectionMenu(wasapiMenu, hostText("tray.device.input", "In"),
-                                     wasapiInputEntries);
-        addSystemDeviceDirectionMenu(wasapiMenu, hostText("tray.device.output", "Out"),
-                                     wasapiOutputEntries);
-        auto *midiMenu = systemDevicesMenu_->addMenu(QStringLiteral("MIDI"));
-        addSystemDeviceDirectionMenu(midiMenu, hostText("tray.device.input", "In"),
-                                     midiInputEntries);
-        addSystemDeviceDirectionMenu(midiMenu, hostText("tray.device.output", "Out"),
-                                     midiOutputEntries);
+        if (!wasapiInputEntries.empty() || !wasapiOutputEntries.empty())
+        {
+            auto *wasapiMenu = systemDevicesMenu_->addMenu(QStringLiteral("WASAPI"));
+            addSystemDeviceDirectionMenu(wasapiMenu, hostText("tray.device.input", "In"),
+                                         wasapiInputEntries);
+            addSystemDeviceDirectionMenu(wasapiMenu, hostText("tray.device.output", "Out"),
+                                         wasapiOutputEntries);
+        }
+        if (!midiInputEntries.empty() || !midiOutputEntries.empty())
+        {
+            auto *midiMenu = systemDevicesMenu_->addMenu(QStringLiteral("MIDI"));
+            addSystemDeviceDirectionMenu(midiMenu, hostText("tray.device.input", "In"),
+                                         midiInputEntries);
+            addSystemDeviceDirectionMenu(midiMenu, hostText("tray.device.output", "Out"),
+                                         midiOutputEntries);
+        }
+        systemDevicesButton_->setVisible(!systemDevicesMenu_->isEmpty());
     }
 
     void recenterAfterLayout()
@@ -984,7 +997,7 @@ void TrayController::rebuildQuickAccessBar()
     impl_->quickAccessBar->setThemeMenu(impl_->quickAccessThemeMenu);
     impl_->quickAccessBar->setFileMenu(quickAccessFileMenu);
     impl_->quickAccessBar->setRackMenu(quickAccessRackMenu);
-    impl_->quickAccessBar->setSettingsAction(impl_->settingsAction);
+    impl_->quickAccessBar->setSettingsAction(impl_->tray ? nullptr : impl_->settingsAction.data());
     impl_->quickAccessBar->setStatus(quickAccessStatus);
     impl_->quickAccessBar->setEntries(nodeGuiEntries);
     impl_->quickAccessAction->setEnabled(true);
@@ -1039,7 +1052,7 @@ void TrayController::setQuickAccessSettingsAction(QAction *action)
 {
     impl_->settingsAction = action;
     if (impl_->quickAccessBar)
-        impl_->quickAccessBar->setSettingsAction(action);
+        impl_->quickAccessBar->setSettingsAction(impl_->tray ? nullptr : action);
 }
 
 void TrayController::setQuickAccessFileMenu(QMenu *menu)

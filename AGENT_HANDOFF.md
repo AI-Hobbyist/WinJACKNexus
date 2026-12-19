@@ -1,5 +1,13 @@
 # Agent 交接手册
 
+## 快捷栏空分类与设置入口 · COMPLETED
+
+broadcast-system 基于 17ec2076。本条随功能同提交，推送后用远端 HEAD 核对，交付提交号见 build/WinJACKNexus-Quick-Visibility-Overlay.manifest.json。仅本次七个文件，原有未跟踪素材和工具目录保留。
+TrayController.cpp、Library.cpp 隐藏空机架、主图 VST 和系统设备分类，托盘可用时快捷栏移除设置。同步 Docs/UI-API.md、机架计划、RackViewTests.cpp 和 RackVstChecks.inc。
+Release PASS，既有 C4273 警告。首次截图遇自动收起，测试改为先展开。Windows 实窗 PASS 29+71 项，显示 2+7 次。日志见 build/quick-hide-build2.log、quick-hide-ui2.log、quick-hide-fallback.log，截图见 build/rack-images-recovery/quick-*.png。主图有条目使用菜单数据，未验证在线音频。生命周期 SKIPPED (Prohibited by user policy)。
+MANUAL/PENDING 退出程序后覆盖 ui.dll 和 mod_patchbay.dll。未安装到生产目录。
+
+
 ## 2026-12-19 · 快捷栏仅显示主图 VST
 
 - COMPLETED。broadcast-system 基于 f87b3f6，随本记录单独提交推送，提交号见 build/WinJACKNexus-Quick-VST-Overlay.manifest.json。原未跟踪资源保留。

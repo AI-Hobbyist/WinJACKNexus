@@ -591,6 +591,8 @@ int main(int argc, char **argv)
             run.languages();
         else if (app.arguments().contains("--parameters"))
             run.parameters();
+        else if (app.arguments().contains("--quick-visibility"))
+            run.quickVisibility();
         else if (app.arguments().contains("--rack-recovery"))
             run.rackRecovery();
         else if (app.arguments().contains("--vst"))

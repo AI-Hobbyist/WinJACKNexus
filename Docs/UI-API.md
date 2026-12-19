@@ -521,7 +521,7 @@ All four SEL strip types have an 音量 knob bound directly to the strip's fader
 
 ### S2 宿主语言与标准按钮扩展（S2 Release 与实窗验证通过）
 
-宿主初始化与查询/绑定入口见 `HostI18n.hpp` 和 `Docs/I18n-API.md`。`TrayController::initializeFallback()` 在没有系统托盘时建立快捷栏及原生上下文菜单；`setQuickAccessSettingsAction(QAction*)` 将宿主全局设置动作接到快捷栏，动作由调用方持有，控制器使用 QPointer。
+宿主初始化与查询/绑定入口见 `HostI18n.hpp` 和 `Docs/I18n-API.md`。`TrayController::initializeFallback()` 在没有系统托盘时建立快捷栏及原生上下文菜单；`setQuickAccessSettingsAction(QAction*)` 仅在无托盘回退模式将宿主全局设置动作接到快捷栏，正常模式保留托盘菜单入口。动作由调用方持有，控制器使用 QPointer。
 
 `Controls::DialogButtonBar::button(StandardButton)` 返回通过共享控件替换的标准按钮；LanguageChange 时同步其 Qt 标准译文。`IconManager::bindThemedIcon(QAbstractButton*, name, size=QSize(20,20))` 将主题文字颜色用于图标遮罩，绑定由按钮持有，调色板/主题属性变化后更新。`IconActionButton` 按实际字体和可用宽度省略显示长文本，完整 text 与无障碍名称保留；省略时 tooltip 保留完整名称及既有说明。
 
@@ -693,7 +693,7 @@ C::setAppearance(nameEditor, C::Appearance::digital);
 
 ### 机架快捷入口与节点图
 
-`TrayController::setQuickAccessRackMenu(QMenu *)` 把接线盘拥有的原生机架菜单绑定到当前和随后创建的快捷栏。传入空指针或销毁菜单会撤销绑定。标题、可访问名称与菜单语言同步。菜单在显示时重新读取工程机柜，依据 context 定位，显式新窗口保留独立滚动位置。
+`TrayController::setQuickAccessRackMenu(QMenu *)` 把接线盘拥有的原生机架菜单绑定到当前和随后创建的快捷栏。传入空指针或销毁菜单会撤销绑定。标题、可访问名称与菜单语言同步。机架按钮跟随菜单动作可见性，在没有机架时隐藏。VST 和系统设备按钮仅在有可用条目时显示。菜单在显示时重新读取工程机柜，依据 context 定位，显式新窗口保留独立滚动位置。
 
 接线盘使用现有 TabField 保存画布，隐藏页签，用 ActionButton 和原生子菜单显示单行的 `主图/父机架/子机架` 面包屑。路径按 context 构造，不能按显示名称或斜线切分。机架「节点图」恢复同一接线盘窗口并切到目标画布。定位节点时额外选中并滚到该节点，当前画布负责搜索、缩放与属性。
 
