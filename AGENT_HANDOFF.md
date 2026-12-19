@@ -1,5 +1,12 @@
 # Agent 交接手册
 
+## 2026-12-19 · 顶层机架同名接口
+
+- COMPLETED。broadcast-system 基于 335c1de，随本记录提交并推送，最终提交号见 build/WinJACKNexus-Rack-Boundary-Names-Overlay.manifest.json。保留已有未跟踪资源。
+- Library.cpp 对 JACK 注册与重命名做短名去重，恢复时沿用已存编号，撤销删除使用原注册名。显示名和稳定 ID 不变。更新 RackMigrationChecks.inc、RackViewTests.cpp、机架计划。
+- PASS。build/boundary-names-build.log 为 Release 编译，原有 C4273 警告保留。build/boundary-names-ui.log 为 Windows 实窗 --boundary-names，system.wjnproj 临时副本通过工程读取，22 个接口中 2 个需编号，读取子图接线 22 条，共 89 项检查。截图 build/rack-images-recovery/boundary-project.png。
+- MANUAL/PENDING。未连接 JACK，未验证在线端口注册、插件或音频链路。实际报错与同名冲突的因果关系待在线复核。用户原工程和生产目录未写入。退出程序后覆盖 mod_patchbay.dll，打开原工程复核。生命周期测试 SKIPPED (Prohibited by user policy)。
+
 ## 2026-12-19 · 机架端口提示简化
 
 - COMPLETED。broadcast-system 基于 1c21185，随本节单独提交推送，提交号由 build/WinJACKNexus-Rack-Port-Names-Overlay.manifest.json 记录。仅涉及 RackWiring.inc、RackScaleChecks.inc、RackVstChecks.inc、计划和指南及本记录，保留其他未跟踪文件。

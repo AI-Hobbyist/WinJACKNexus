@@ -236,6 +236,51 @@
 
     // A supplied, cleaned legacy project is opened in an isolated offline
     // canvas. Exercise the real pin gestures without attaching a JACK client.
+    void boundaryNames(const QString &path)
+    {
+        QTemporaryDir temp;
+        const auto copy = temp.filePath("boundary.wjnproj");
+        expect(temp.isValid() && QFile::copy(path, copy), "copy project for isolated loading");
+        const auto bytes = readFile(copy);
+        std::vector<PatchbayProjectModule> modules;
+        std::vector<PatchbaySubGraphProject> graphs;
+        expect(main->loadProject(copy, modules, graphs), "read project including migration checks");
+        const auto parent = std::find_if(graphs.begin(), graphs.end(), [](const auto &graph) {
+            return graph.context.id == "main";
+        });
+        expect(parent != graphs.end() && !parent->nodes.empty(), "saved root rack");
+        auto saved = parent->nodes.front();
+        const auto child = std::find_if(graphs.begin(), graphs.end(), [&](const auto &graph) {
+            return graph.context.id == "main/" + saved.id;
+        });
+        expect(child != graphs.end(), "saved interface list");
+        SubGraphPortSet boundary;
+        std::unordered_set<std::string> names;
+        int renamed = 0;
+        for (const auto &info : child->interfaces)
+        {
+            const auto name = boundary.boundaryName(info.id, info.name, &saved);
+            expect(names.insert(name).second, "unique JACK registration name");
+            renamed += name != info.name.toStdString();
+            auto &entry = boundary.interfaces.emplace_back();
+            entry.info = info;
+            entry.info.externalPortId = "rack:" + name;
+            expect(boundary.boundaryName(info.id, info.name) == name, "rename excludes itself");
+        }
+        expect(renamed > 0, "fixture contains shared input and output labels");
+        saved.interfaces = boundary.contextInterfaces(child->context.id);
+        SubGraphPortSet restored;
+        for (const auto &info : saved.interfaces)
+            expect("rack:" + restored.boundaryName(info.id, info.name, &saved) == info.externalPortId,
+                   "saved suffix follows its interface even if restored first");
+        report(QString("BOUNDARY ports=%1 disambiguated=%2 routes=%3")
+                   .arg(names.size()).arg(renamed).arg(child->connections.size()));
+        main->restoreSubGraphNodes(parent->nodes);
+        settle();
+        capture(window, "boundary-project");
+        expect(readFile(copy) == bytes, "source project unchanged");
+    }
+
     void monitorReconnect(const QString &path, bool orphan = false)
     {
         QTemporaryDir temp;

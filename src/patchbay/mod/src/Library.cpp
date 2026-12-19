@@ -645,6 +645,38 @@ struct SubGraphPortSet final
         return result;
     }
 
+    // JACK shares a short-name namespace across both directions of one client.
+    std::string boundaryName(const std::string &id, const QString &label,
+                             const PatchbaySubGraphInfo *saved = nullptr) const
+    {
+        const auto base = label.toStdString();
+        auto candidate = base;
+        std::unordered_set<std::string> used;
+        for (const auto &entry : interfaces)
+        {
+            const auto &info = entry.info;
+            if (info.id != id && !info.externalPortId.empty() && info.externalPortId != info.portId)
+                used.insert(info.externalPortId.substr(info.externalPortId.find(':') + 1));
+        }
+        if (saved)
+        {
+            for (const auto &info : saved->interfaces)
+            {
+                const auto name = info.externalPortId.substr(info.externalPortId.find(':') + 1);
+                if (!name.starts_with(base + "_") || name.size() == base.size() + 1 ||
+                    name.find_first_not_of("0123456789", base.size() + 1) != std::string::npos)
+                    continue;
+                if (info.id == id)
+                    candidate = name;
+                else
+                    used.insert(name);
+            }
+        }
+        for (int suffix = 2; used.contains(candidate); ++suffix)
+            candidate = base + "_" + std::to_string(suffix);
+        return candidate;
+    }
+
     Graph::Topology topology() const
     {
         Graph::Topology result;
@@ -2774,7 +2806,7 @@ public:
 				});
                 childCanvas->setInterfaceNodeAddedHandler(
                     [this, subGraphPorts, contextId, rootContextId, isTopLevel, parentCanvasGuard,
-                     subGraphId](PatchbayInterfaceInfo &interfaceNode) {
+                     subGraphId, restoredSubGraphs](PatchbayInterfaceInfo &interfaceNode) {
                         const auto definition = std::find_if(
                             subGraphInterfaceDefinitions().cbegin(),
                             subGraphInterfaceDefinitions().cend(),
@@ -2824,8 +2856,14 @@ public:
                             port.kind = interfaceNode.kind;
                             port.isInput = definition->flags == JackPortIsInput;
                             port.id = interfaceNode.portId;
-                            const auto name = interfaceNode.name.toUtf8();
-                            if (!port.port.registerPort(portSet->client, name.constData(),
+                            const auto main = restoredSubGraphs->find("main");
+                            const PatchbaySubGraphInfo *saved = nullptr;
+                            if (main != restoredSubGraphs->end())
+                                for (const auto &node : main->second.nodes)
+                                    if (node.id == subGraphId)
+                                        saved = &node;
+                            const auto name = portSet->boundaryName(interfaceNode.id, interfaceNode.name, saved);
+                            if (!port.port.registerPort(portSet->client, name.c_str(),
                                                         definition->jackType, definition->flags))
                             {
                                 portSet->ports.pop_back();
@@ -2880,7 +2918,7 @@ public:
                             const auto port = std::find_if(
                                 portSet->second->ports.begin(), portSet->second->ports.end(),
                                 [&oldPortId](const auto &value) { return value.id == oldPortId; });
-                            const auto portName = name.toUtf8().toStdString();
+                            const auto portName = portSet->second->boundaryName(interfaceId, name);
                             if (port != portSet->second->ports.end() &&
                                 WinJACKNexus::Audio::JackApi::instance().portRename(
                                     portSet->second->client.nativeHandle(),
@@ -3003,9 +3041,10 @@ public:
                                 port.id = previous->info.portId;
                                 port.kind = previous->info.kind;
                                 port.isInput = definition->flags == JackPortIsInput;
+                                const auto &external = previous->info.externalPortId;
+                                const auto shortName = external.substr(external.find(':') + 1);
                                 if (!port.port.registerPort(
-                                        portSet.client,
-                                                            previous->info.name.toUtf8().constData(),
+                                        portSet.client, shortName.c_str(),
                                         definition->jackType, definition->flags))
                                 {
                                     portSet.ports.pop_back();

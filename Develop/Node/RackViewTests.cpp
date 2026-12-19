@@ -575,6 +575,8 @@ int main(int argc, char **argv)
             run.deviceOrder();
         else if (app.arguments().contains("--offline-device"))
             run.offlineDevice();
+        else if (app.arguments().contains("--boundary-names"))
+            run.boundaryNames(app.arguments().last());
         else if (app.arguments().contains("--monitor-orphan"))
             run.monitorReconnect(app.arguments().last(), true);
         else if (app.arguments().contains("--monitor-project"))
