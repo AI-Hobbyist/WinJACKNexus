@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "catalogVersion": 12,
+  "catalogVersion": 13,
   "moduleId": "winjacknexus-host",
   "language": "ko-KR",
   "domains": {
@@ -183,6 +183,8 @@
       "action.close": "창 닫기",
       "action.fitCanvas": "캔버스에 맞춤",
       "action.resetZoom": "확대/축소 초기화",
+      "rack.deleteDevice": "장치 삭제",
+      "action.redetect": "다시 감지",
       "action.refreshLibrary": "노드 라이브러리 새로 고침",
       "action.meterbridge": "미터 브리지",
       "action.mixer": "믹서",

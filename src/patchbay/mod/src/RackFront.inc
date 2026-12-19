@@ -48,7 +48,7 @@ void RackWindow::Impl::paintFront(QPainter &p, const Strip &strip)
             label(p, QRect(r.right() - 155, r.y(), 62, 40), QStringLiteral("dBFS"), style.muted, Face::label,
                   Qt::AlignRight | Qt::AlignVCenter);
     }
-    if (!device.online && !plugin)
+    if (!device.online)
         label(p, QRect(left, r.y() + titleHeight + 2, r.width() - 64, 20),
               rackText("rack.unavailable", "Offline · saved ports are unavailable"), style.danger);
     if (device.plugin == "mod_midi_spilit" && device.online)

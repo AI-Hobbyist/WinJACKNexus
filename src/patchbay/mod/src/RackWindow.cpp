@@ -17,6 +17,7 @@
 #include "Service.hpp"
 #include "Sound.hpp"
 #include <QFileDialog>
+#include <QGraphicsOpacityEffect>
 #include <QFileInfo>
 
 #include <QApplication>
@@ -175,6 +176,7 @@ struct Lead
     End from, to;
     bool midi{};
     bool muted{};
+    bool offline{};
     bool visible{};
 };
 

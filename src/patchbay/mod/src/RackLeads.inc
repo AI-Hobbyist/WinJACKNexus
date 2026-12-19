@@ -83,7 +83,8 @@ void RackWindow::Impl::rebuildWires()
             continue;
         const auto *port = session->socket(visibleA ? wire.source : wire.target);
         lead.midi = port && port->kind == Core::PortKind::midi;
-        lead.muted = !wire.alive || (from && from->muted) || (to && to->muted);
+        lead.offline = !wire.alive;
+        lead.muted = lead.offline || (from && from->muted) || (to && to->muted);
         const auto anchor = [&](const Endpoint &key, const Jack *jack, const Jack *other) -> QPointF {
             if (jack && jack->visible)
                 return jack->center;
@@ -310,7 +311,7 @@ void RackWindow::Impl::drawWires(QPainter &p)
                            : hot == id      ? (lead.midi ? style.cableMidiHover : style.cableHover)
                            : lead.midi      ? style.cableMidi
                                             : style.cableAudio;
-        paintCable(out, lead.cable, pulling ? style.cableMuted : color, pulling, lead.muted);
+        paintCable(out, lead.cable, pulling ? style.cableMuted : color, pulling || lead.offline, lead.muted);
         if (!pulling)
         {
             paintPlug(out, lead.from, color);

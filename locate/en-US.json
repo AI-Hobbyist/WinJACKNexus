@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "catalogVersion": 12,
+  "catalogVersion": 13,
   "moduleId": "winjacknexus-host",
   "language": "en-US",
   "domains": {
@@ -183,6 +183,8 @@
       "action.close": "Close window",
       "action.fitCanvas": "Fit canvas",
       "action.resetZoom": "Reset zoom",
+      "rack.deleteDevice": "Delete device",
+      "action.redetect": "Detect again",
       "action.refreshLibrary": "Refresh node library",
       "action.meterbridge": "Meter bridge",
       "action.mixer": "Mixer",

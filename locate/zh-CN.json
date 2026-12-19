@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "catalogVersion": 12,
+  "catalogVersion": 13,
   "moduleId": "winjacknexus-host",
   "language": "zh-CN",
   "domains": {
@@ -183,6 +183,8 @@
       "action.close": "关闭窗口",
       "action.fitCanvas": "适配画布",
       "action.resetZoom": "重置缩放",
+      "rack.deleteDevice": "删除设备",
+      "action.redetect": "重新检测",
       "action.refreshLibrary": "刷新节点库",
       "action.meterbridge": "电平表桥",
       "action.mixer": "调音台",

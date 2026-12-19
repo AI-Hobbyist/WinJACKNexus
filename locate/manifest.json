@@ -14,7 +14,7 @@
     "signalSwitch"
   ],
   "defaultLanguage": "en-US",
-  "catalogVersion": 12,
+  "catalogVersion": 13,
   "languages": {
     "en-US": "en-US.json",
     "zh-CN": "zh-CN.json",
@@ -163,6 +163,8 @@
       "node.midiOut.description"
     ],
     "patchbay": [
+      "rack.deleteDevice",
+      "action.redetect",
       "window.title",
       "graph.main",
       "library.title",

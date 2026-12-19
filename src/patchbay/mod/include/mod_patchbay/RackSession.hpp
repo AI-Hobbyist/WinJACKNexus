@@ -159,8 +159,9 @@ class MOD_PATCHBAY_API Session final : public QObject
     bool undo(bool redo = false);
     void invalidate();
 
-  private:
     PatchbayCanvas *canvas(const Id &context) const;
+
+  private:
     void visit(PatchbayCanvas *owner, const QString &path, int depth, const std::vector<Module> &nodes);
     void collectWires(PatchbayCanvas *graph);
     QPointer<PatchbayCanvas> main_;

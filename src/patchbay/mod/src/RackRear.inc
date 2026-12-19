@@ -230,7 +230,7 @@ void RackWindow::Impl::paintRear(QPainter &p, const Strip &strip)
     auto name = strip.io() ? rackText("rack.io", "Rack I/O") : device.name;
     const bool plugin = strip.plugin() && !strip.segment;
     const int titleX = r.x() + (strip.io() || strip.segment ? 16 : 44);
-    const int titleWidth = paintSupply(p, strip) - titleX;
+    const int titleWidth = device.online ? paintSupply(p, strip) - titleX : r.width() / 2 - 48;
     name = panelName(strip, name, titleWidth);
     label(p, QRect(titleX, r.top() + (plugin ? 6 : 0), titleWidth, 40), name,
           device.online ? style.text : style.muted, Face::title, Qt::AlignLeft | Qt::AlignVCenter, true);
@@ -241,11 +241,13 @@ void RackWindow::Impl::paintRear(QPainter &p, const Strip &strip)
         label(p, QRect(titleX, r.y() + 40, r.right() - titleX - 65, 20), device.category, style.muted,
               Face::readout);
     }
-    if (!device.online || device.sockets.empty())
+    if (!device.online)
+        label(p, QRect(r.center().x(), r.top(), r.width() / 2 - 60, 40),
+              rackText("rack.unavailable", "Offline · saved ports are unavailable"),
+              style.danger, Face::readout, Qt::AlignRight | Qt::AlignVCenter, true);
+    else if (device.sockets.empty())
         label(p, QRect(r.x() + 14, r.y() + 45, r.width() - 28, 23),
-              !device.online ? rackText("rack.unavailable", "Offline · saved ports are unavailable")
-                             : rackText("rack.noPorts", "No ports"),
-              !device.online ? style.danger : style.muted, Face::readout, Qt::AlignRight | Qt::AlignVCenter);
+              rackText("rack.noPorts", "No ports"), style.muted, Face::readout, Qt::AlignRight | Qt::AlignVCenter);
     int fanSize;
     const auto cooling = coolingArea(strip, fanSize);
     if (physical && fanSize)

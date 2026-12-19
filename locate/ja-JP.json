@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "catalogVersion": 12,
+  "catalogVersion": 13,
   "moduleId": "winjacknexus-host",
   "language": "ja-JP",
   "domains": {
@@ -183,6 +183,8 @@
       "action.close": "ウィンドウを閉じる",
       "action.fitCanvas": "キャンバス全体を表示",
       "action.resetZoom": "ズームをリセット",
+      "rack.deleteDevice": "デバイスを削除",
+      "action.redetect": "再検出",
       "action.refreshLibrary": "ノードライブラリを更新",
       "action.meterbridge": "メーターブリッジ",
       "action.mixer": "ミキサー",

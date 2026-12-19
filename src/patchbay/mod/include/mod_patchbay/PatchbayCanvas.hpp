@@ -123,6 +123,13 @@ class MOD_PATCHBAY_API PatchbayCanvas final : public QGraphicsView
         const noexcept;
     std::vector<WinJACKNexus::Patchbay::Core::ConnectionInfo> savedLogicalConnections() const;
     std::vector<WinJACKNexus::Patchbay::Core::ConnectionInfo> projectConnections() const;
+    void setOfflineNodeHandler(std::function<void(const std::string &, bool)> handler)
+    {
+        offlineNodeHandler_ = std::move(handler);
+    }
+    static qreal offlineNodeOpacity();
+    void offlineNodeAction(const std::string &id, bool remove);
+    void forgetRemovedClient(const std::string &id);
     void forgetRemovedPorts(const std::unordered_set<std::string> &ports);
     void setNodeAddMenuHandler(std::function<void(QMenu &, const QPointF &)> handler);
     void populateDeviceMenu(QMenu &menu) const;
@@ -339,6 +346,7 @@ class MOD_PATCHBAY_API PatchbayCanvas final : public QGraphicsView
     std::function<bool(const std::string &)> interfaceNodeRemovedHandler_;
     std::function<bool(const QString &, const QPointF &)> interfaceNodeDropHandler_;
     std::function<bool(const QString &, const QPointF &)> subGraphNodeDropHandler_;
+    std::function<void(const std::string &, bool)> offlineNodeHandler_;
     std::function<bool(const std::string &)> isModuleNode_;
     std::function<bool(const std::string &)> excludeBoxSelection_;
     std::function<std::optional<PatchbayModuleCopyInfo>(const std::string &)> inspectModuleNode_;

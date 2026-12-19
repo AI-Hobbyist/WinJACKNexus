@@ -157,17 +157,130 @@
         action->trigger();
     }
 
+    void offlineDevice()
+    {
+        root = addCabinet(main, QStringLiteral("Studio"));
+        const auto context = root->sceneContext().id;
+        PatchbayProjectModule missing{"Unavailable.dll", 0, "Monitor FX", {}, context};
+        auto &input = missing.ports.emplace_back();
+        input.id = "Monitor FX:port-1";
+        input.name = "In L";
+        input.clientId = missing.clientId;
+        input.kind = Patchbay::Core::PortKind::audio;
+        input.direction = Patchbay::Core::Direction::input;
+        host.unloadedModuleRecords_.push_back(missing);
+        split = insert(root, "mod_signal_splitter");
+        const auto output = port(root, split, true, 0);
+        root->restoreLogicalConnections({{output, input.id}});
+        settle();
+        auto *node = static_cast<QGraphicsItem *>(nullptr);
+        auto *line = static_cast<QGraphicsPathItem *>(nullptr);
+        for (auto *item : root->scene()->items())
+        {
+            if (item->data(0).toString() == "Monitor FX")
+                node = item;
+            if (item->data(2).toString().toStdString() == input.id)
+                line = dynamic_cast<QGraphicsPathItem *>(item);
+        }
+        expect(node && line && line->pen().style() == Qt::DashLine, "offline node and dashed route");
+        auto positioned = root->snapshot();
+        for (auto &client : positioned.clients)
+            if (client.id == missing.clientId)
+            {
+                client.x = 440;
+                client.y = 130;
+            }
+        root->setSnapshot(positioned);
+        root->centerOn(320, 160);
+        settle();
+        capture(window, "offline-node");
+        const auto menuAt = [&](QWidget *widget, QPoint at, int index, const QString &label) {
+            QTimer::singleShot(130, widget, [=] {
+                auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+                expect(menu && menu->actions().size() > index, "offline actions");
+                auto *action = menu->actions().at(index);
+                expect(menu->actions().first()->text() == QStringLiteral("重新检测"), "redetect action");
+                report(action->text());
+                expect(action->text() == label, "localized offline action");
+                QTest::mouseClick(menu, Qt::LeftButton, {}, menu->actionGeometry(action).center());
+            });
+            QContextMenuEvent event(QContextMenuEvent::Mouse, at, widget->mapToGlobal(at));
+            QApplication::sendEvent(widget, &event);
+            settle();
+        };
+        menuAt(root->viewport(), root->mapFromScene(QPointF(530, 143)), 0, QStringLiteral("重新检测"));
+        expect(host.unloadedModuleRecords_.size() == 1 && !root->projectConnections().empty(),
+               "failed redetection preserves device and route");
+        showRack(context, 740, 720);
+        const auto target = endpoint(root, input.id);
+        expect(session->connection(target) && !session->socket(target)->online, "offline saved rack socket");
+        capture(rack, "offline-front");
+        rack->setRear(true);
+        settle();
+        const auto point = center(target);
+        capture(rack, "offline-rear");
+        menuAt(rack, point + QPoint(232, -76), 1, QStringLiteral("删除设备"));
+        session->refresh();
+        expect(host.unloadedModuleRecords_.empty() && !session->device(context, missing.clientId) &&
+                   root->projectConnections().empty(), "delete offline device and release saved lead");
+        expect(!session->connection(endpoint(root, output)), "output is free again");
+        rack->hide();
+        showGraph(root);
+        wire(root, boundary(root, "audio_in", 0), port(root, split, false, 0));
+        root->selectNode(split);
+        expect(root->removeSelectedNodes(), "delete connected module");
+        session->refresh();
+        expect(root->projectConnections().empty() && !session->device(context, split),
+               "refresh cannot recreate explicitly deleted node or its cables");
+    }
+
     // A supplied, cleaned legacy project is opened in an isolated offline
     // canvas. Exercise the real pin gestures without attaching a JACK client.
-    void monitorReconnect(const QString &path)
+    void monitorReconnect(const QString &path, bool orphan = false)
     {
         QTemporaryDir temp;
         const auto copy = temp.filePath("monitor.wjnproj");
         expect(temp.isValid() && QFile::copy(path, copy), "copy monitor project");
         const auto bytes = readFile(copy);
-        expect(main->loadProject(copy), "load cleaned monitor project");
+        std::vector<PatchbayProjectModule> modules;
+        std::vector<PatchbaySubGraphProject> graphs;
+        expect(main->loadProject(copy, modules, graphs), "load monitor project");
         const Id mixer = "DigitalMixer";
         const Id monitor = QStringLiteral("监听").toStdString();
+        if (orphan)
+        {
+            const auto saved = temp.filePath("cleaned.wjnproj");
+            expect(main->isProjectDirty() && main->saveProject(saved, modules, graphs), "save cleaned copy");
+            const auto clean = readFile(saved);
+            const auto before = QJsonDocument::fromJson(bytes).object().value("connections").toArray();
+            QJsonArray kept;
+            for (const auto &value : before)
+                if (!value.toObject().value("source").toString().startsWith("Signal_Splitter:") &&
+                    !value.toObject().value("destination").toString().startsWith("Signal_Splitter:"))
+                    kept.append(value);
+            expect(before.size() == kept.size() + 16 && !clean.contains("Signal_Splitter") &&
+                       clean.contains("Meter-7.1") &&
+                       QJsonDocument::fromJson(clean).object().value("connections").toArray() == kept,
+                   "only obsolete splitter and its sixteen connections removed, offline meter retained");
+            // The supplied project has no monitor client. Publish only its eight test inputs.
+            auto graph = main->snapshot();
+            auto &listener = graph.clients.emplace_back();
+            listener.id = listener.name = monitor;
+            listener.x = -607;
+            listener.y = -232;
+            listener.alive = true;
+            for (const auto *name : {"L", "R", "C", "LFE", "Ls", "Rs", "Lrb", "Rrb"})
+            {
+                auto &input = graph.ports.emplace_back();
+                input.clientId = monitor;
+                input.id = monitor + ":" + name;
+                input.name = name;
+                input.direction = Patchbay::Core::Direction::input;
+                input.kind = Patchbay::Core::PortKind::audio;
+                input.ordinal = std::uint32_t(graph.ports.size());
+            }
+            main->setSnapshot(graph);
+        }
         const auto monitorPort = [](const Id &id) { return id.starts_with("DigitalMixer:MONITOR_"); };
         const auto edges = main->projectConnections();
         expect(std::none_of(edges.begin(), edges.end(),

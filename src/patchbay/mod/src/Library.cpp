@@ -2565,7 +2565,7 @@ public:
 			};
 			auto removeSubGraph =
                 std::make_shared<std::function<bool(PatchbayCanvas *, const std::string &, bool)>>();
-            *removeSubGraph = [this, breadcrumbs, canvasTabs, subGraphCanvases,
+            *removeSubGraph = [this, canvas, breadcrumbs, canvasTabs, subGraphCanvases,
                                subGraphPorts](PatchbayCanvas *parentCanvas, const std::string &subGraphId,
                                               bool deleting) {
                 if (parentCanvas == nullptr)
@@ -2640,7 +2640,15 @@ public:
                     current && belongsToSubTree(current->sceneContext().id))
                     canvasTabs->setCurrentWidget(parentCanvas);
                 if (deleting)
+                {
                     parentCanvas->forgetRemovedPorts(removedPortIds);
+                    for (const auto &node : loadedModuleNodes_)
+                        if (belongsToSubTree(node->contextId()) && node->hasClient())
+                            canvas->forgetRemovedClient(node->clientId());
+                    std::erase_if(canvas->rackLayout().cabinets, [&](const auto &entry) {
+                        return belongsToSubTree(entry.first);
+                    });
+                }
                 breadcrumbs->request();
                 std::erase_if(loadedModuleNodes_, [&](const auto &node) {
                     return belongsToSubTree(node->contextId());
@@ -3336,6 +3344,22 @@ public:
 					childModuleClients.insert(node->clientId());
 					modulesByContext[node->contextId()].insert(node->clientId());
 				}
+                // Keep unavailable virtual modules visible in their own cabinet and graph.
+                for (const auto &record : unloadedModuleRecords_)
+                {
+                    if (record.contextId == "main" || record.clientId.empty())
+                        continue;
+                    childModuleClients.insert(record.clientId);
+                    modulesByContext[record.contextId].insert(record.clientId);
+                    auto &client = snapshot.clients.emplace_back();
+                    client.id = client.name = record.clientId;
+                    client.alive = false;
+                    for (auto port : record.ports)
+                    {
+                        port.alive = false;
+                        snapshot.ports.push_back(std::move(port));
+                    }
+                }
 				canvas->setHiddenModuleClientIds(std::move(childModuleClients));
 				canvas->setClientThemeScopes(clientThemeScopes);
 				canvas->setSnapshot(snapshot);
@@ -3410,23 +3434,8 @@ public:
                     graphRefreshPending_.store(true, std::memory_order_release);
                 }
             };
-            auto restoreModuleRecords = [this, canvas, rack, subGraphPorts, restoredSubGraphs,
-                                         subGraphCanvases,
-                                         refreshTrayNodeGuiEntries](
-                                            const std::vector<PatchbayProjectModule> &modules) {
-                unloadedModuleRecords_.clear();
-                for (const auto &node : loadedModuleNodes_)
-                {
-                    if (!node->isVirtual())
-                        continue;
-                    const auto root = subGraphPorts->find(rootSubGraphContext(node->contextId()));
-                    if (root != subGraphPorts->end() && root->second &&
-                        !root->second->detach(node->clientId()))
-                        return;
-                }
-                std::erase_if(loadedModuleNodes_, [](const auto &node) {
-                    return !isDigitalMixerModule(node->modulePath());
-                });
+            auto loadModuleRecords = [this, canvas, rack, subGraphPorts](
+                                         const std::vector<PatchbayProjectModule> &modules) {
                 for (const auto &module : modules)
                 {
                     if (module.contextId == "main" && isDigitalMixerModule(module.modulePath))
@@ -3502,6 +3511,25 @@ public:
                     node->bindSplitterHost(rack);
                     loadedModuleNodes_.push_back(std::move(node));
                 }
+            };
+            auto restoreModuleRecords = [this, loadModuleRecords, subGraphPorts, restoredSubGraphs,
+                                         subGraphCanvases,
+                                         refreshTrayNodeGuiEntries](
+                                            const std::vector<PatchbayProjectModule> &modules) {
+                unloadedModuleRecords_.clear();
+                for (const auto &node : loadedModuleNodes_)
+                {
+                    if (!node->isVirtual())
+                        continue;
+                    const auto root = subGraphPorts->find(rootSubGraphContext(node->contextId()));
+                    if (root != subGraphPorts->end() && root->second &&
+                        !root->second->detach(node->clientId()))
+                        return;
+                }
+                std::erase_if(loadedModuleNodes_, [](const auto &node) {
+                    return !isDigitalMixerModule(node->modulePath());
+                });
+                loadModuleRecords(modules);
                 for (const auto &[id, project] : *restoredSubGraphs)
                 {
                     const auto child = subGraphCanvases->find(id);
@@ -3753,7 +3781,7 @@ public:
                                                 splitCheck, propertyForm, properties, showGuiButton,
                                                 selectedClient, selectedModuleNode,
                                                 selectedSettingsContainer, inspector,
-                                                inspectorLayout, createModuleNode, subGraphPorts,
+                                                inspectorLayout, createModuleNode, subGraphPorts, loadModuleRecords,
                                                 refreshJackGraph, refreshTrayNodeGuiEntries](
                                                    PatchbayCanvas *targetCanvas) {
                     if (targetCanvas == nullptr)
@@ -3819,6 +3847,26 @@ public:
                                                       isDigitalMixerModule(node->modulePath());
                                            });
                     });
+                    targetCanvas->setOfflineNodeHandler(
+                        [this, canvas, targetCanvas, refreshJackGraph, loadModuleRecords](
+                            const std::string &id, bool remove) {
+                            const auto context = targetCanvas->sceneContext().id;
+                            const auto found = std::find_if(unloadedModuleRecords_.begin(),
+                                                            unloadedModuleRecords_.end(), [&](const auto &record) {
+                                return record.contextId == context && record.clientId == id;
+                            });
+                            if (found != unloadedModuleRecords_.end())
+                            {
+                                const auto record = *found;
+                                unloadedModuleRecords_.erase(found);
+                                if (remove)
+                                    canvas->rackLayout().erase(context, id);
+                                else
+                                    loadModuleRecords({record});
+                                canvas->invalidateRack();
+                            }
+                            refreshJackGraph();
+                        });
                     targetCanvas->setModuleNodeHandlers(
                         [this](const std::string &clientId) {
                             return std::any_of(loadedModuleNodes_.cbegin(),
@@ -3840,7 +3888,7 @@ public:
                                 ModuleNodeInfo{{}, {}, (*node)->modulePath(), (*node)->index()};
                             return true;
                         },
-                        [this, canvas, subGraphPorts, refreshJackGraph, refreshTrayNodeGuiEntries,
+                        [this, canvas, targetCanvas, subGraphPorts, refreshJackGraph, refreshTrayNodeGuiEntries,
                          selectedModuleNode](const std::string &clientId) {
                             if (std::any_of(loadedModuleNodes_.cbegin(), loadedModuleNodes_.cend(),
                                             [&clientId](const auto &node) {
@@ -3870,9 +3918,15 @@ public:
                                     return node->ownsClient(clientId);
                                 });
                             if (removed != 0)
+                            {
+                                // Do not let snapshot reconciliation resurrect an explicitly deleted node.
+                                const auto deletedId = clientId;
+                                targetCanvas->forgetRemovedClient(deletedId);
+                                if (targetCanvas != canvas)
+                                    canvas->forgetRemovedClient(deletedId);
                                 refreshJackGraph();
-                            if (removed != 0)
                                 (*refreshTrayNodeGuiEntries)();
+                            }
                             return removed != 0;
                         },
                         [this](const std::string &clientId, QWidget *parent) {
@@ -4697,6 +4751,7 @@ const char *wjn_get_node_theme_namespace_json(void)
         {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-bg","type":"color","default":"var(--wjn-theme-global-surface-window)","description":"Rack bg"},
         {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-rail","type":"color","default":"var(--wjn-theme-global-surface-raised)","description":"Rack rail"},
         {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-slot","type":"color","default":"var(--wjn-theme-global-control-knob-background-base)","description":"Rack slot"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-offline-node-opacity","type":"opacity","default":"0.55","description":"Offline node opacity"},
         {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-screw","type":"color","default":"var(--wjn-theme-patchbay-node-card-border)","description":"Rack screw"},
         {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-blank","type":"color","default":"var(--wjn-theme-patchbay-overview-surface)","description":"Rack blank"},
         {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-front","type":"color","default":"var(--wjn-theme-global-surface-panel)","description":"Rack front"},

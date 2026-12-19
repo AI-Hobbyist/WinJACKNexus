@@ -416,7 +416,7 @@ bool clientCanSplit(const Snapshot &snapshot, const std::string &clientId)
     bool hasOutput = false;
     for (const auto &port : snapshot.ports)
     {
-        if (!port.alive || port.clientId != clientId)
+        if (port.clientId != clientId)
             continue;
         hasInput = hasInput || port.direction == Direction::input;
         hasOutput = hasOutput || port.direction == Direction::output;
@@ -463,6 +463,9 @@ class CanvasNode final : public QGraphicsObject
         nodeWidth_ = widths.node;
         setFlag(ItemIsSelectable);
         setFlag(ItemIsMovable);
+        // Saved offline positions can overlap a live socket in an older project.
+        if (!client_.alive)
+            setZValue(-0.25);
         setToolTip(QString::fromStdString(client_.alias.empty() ? client_.name : client_.alias));
     }
 
@@ -550,11 +553,13 @@ class CanvasNode final : public QGraphicsObject
         const auto bounds = boundingRect();
         const bool selected = isSelected();
         painter->setRenderHint(QPainter::Antialiasing);
+        const auto border = selected ? color(QStringLiteral("node-card-selected-border"), theme.nodeSelectedBorder)
+                                     : color(QStringLiteral("node-card-border"), theme.nodeBorder);
+        if (!client_.alive)
+            painter->setOpacity(painter->opacity() * PatchbayCanvas::offlineNodeOpacity());
         Controls::drawSurface(
             *painter, bounds, color(QStringLiteral("node-card-background"), theme.nodeBackground),
-            selected ? color(QStringLiteral("node-card-selected-border"), theme.nodeSelectedBorder)
-                     : color(QStringLiteral("node-card-border"), theme.nodeBorder),
-            6.0, selected ? 2.0 : 1.0);
+            client_.alive ? border : QColor{}, 6.0, selected ? 2.0 : 1.0);
 
         const auto headerColor =
             instanceColor_.isValid()
@@ -565,6 +570,12 @@ class CanvasNode final : public QGraphicsObject
         Controls::drawSurface(*painter, QRectF(0.0, kHeaderHeight - 6.0, nodeWidth_, 6.0),
                               headerColor, {}, 0.0);
 
+        if (!client_.alive)
+        {
+            painter->setBrush(Qt::NoBrush);
+            painter->setPen(QPen(border, selected ? 2.0 : 1.0, Qt::DashLine));
+            painter->drawRoundedRect(bounds, 6.0, 6.0);
+        }
         QFont titleFont = QApplication::font();
         titleFont.setPointSize(10);
         titleFont.setWeight(QFont::DemiBold);
@@ -621,7 +632,7 @@ class CanvasNode final : public QGraphicsObject
   protected:
     void mousePressEvent(QGraphicsSceneMouseEvent *event) override
     {
-        if (event->button() == Qt::LeftButton &&
+        if (client_.alive && event->button() == Qt::LeftButton &&
             (event->pos().x() <= 12.0 || event->pos().x() >= nodeWidth_ - 12.0))
         {
             const auto row = static_cast<std::ptrdiff_t>(
@@ -748,7 +759,7 @@ class CanvasConnection final : public QGraphicsPathItem
         const auto state = isSelected()     ? QStringLiteral("selected")
                            : isUnderMouse() ? QStringLiteral("hover")
                                             : QStringLiteral("color");
-        setPen(QPen(wireColor(kind_, state), 2.5, Qt::SolidLine, Qt::RoundCap));
+        setPen(QPen(wireColor(kind_, state), 2.5, pen().style(), Qt::RoundCap));
         QGraphicsPathItem::paint(painter, option, widget);
     }
 
@@ -840,6 +851,46 @@ QString modulePathFromStorage(const QString &storedModulePath)
 
 #include "ProjectNodes.inc"
 #include "LegacyRecovery.inc"
+
+// Older files did not record ownership on the offline client itself. Require
+// both the built-in client identity and the splitter port signature.
+std::unordered_set<std::string> pruneRemovedSplitters(
+    Snapshot &project, const std::vector<PatchbayProjectModule> &modules)
+{
+    static const QRegularExpression identity(QStringLiteral(
+        R"(^(?:(?:Signal_Splitter|Signal_Sum|MIDI_Distributor|MIDI_Merger)(?:-\d+)?|WJN-(?:Audio|MIDI)-(?:Split|Sum)-\d+)$)"));
+    std::unordered_set<std::string> removed;
+    for (const auto &client : project.clients)
+    {
+        if (client.alive || !identity.match(QString::fromStdString(client.id)).hasMatch() ||
+            std::any_of(modules.begin(), modules.end(),
+                        [&](const auto &module) { return module.clientId == client.id; }))
+            continue;
+        bool aggregate = false, branch = false, online = false;
+        for (const auto &port : project.ports)
+        {
+            if (port.clientId != client.id)
+                continue;
+            online |= port.alive;
+            aggregate |= port.name.starts_with("In ") || port.name.starts_with("Out ");
+            branch |= port.name.starts_with("B") &&
+                      (port.name.find(" Out ") != std::string::npos ||
+                       port.name.find(" In ") != std::string::npos);
+        }
+        if (!online && aggregate && branch)
+            removed.insert(client.id);
+    }
+    if (!removed.empty())
+    {
+        std::erase_if(project.clients, [&](const auto &client) { return removed.contains(client.id); });
+        std::erase_if(project.ports, [&](const auto &port) { return removed.contains(port.clientId); });
+        std::erase_if(project.connections, [&](const auto &edge) {
+            return removed.contains(std::string(jackClientName(edge.sourcePortId))) ||
+                   removed.contains(std::string(jackClientName(edge.destinationPortId)));
+        });
+    }
+    return removed;
+}
 }
 
 #include "RackArchive.inc"
@@ -1132,6 +1183,65 @@ std::vector<ConnectionInfo> PatchbayCanvas::projectConnections() const
     return result;
 }
 
+qreal PatchbayCanvas::offlineNodeOpacity()
+{
+    if (const auto *core = WinJACKNexus::UI::ThemeManager::installedThemeCore())
+        if (const auto theme = core->snapshot())
+        {
+            bool ok = false;
+            const auto value = theme->value(QStringLiteral(
+                "--wjn-theme-module-winjacknexus-patchbay-offline-node-opacity")).toDouble(&ok);
+            if (ok)
+                return std::clamp(value, 0.0, 1.0);
+        }
+    return 0.55;
+}
+
+void PatchbayCanvas::offlineNodeAction(const std::string &id, bool remove)
+{
+    if (std::none_of(snapshot_.clients.begin(), snapshot_.clients.end(),
+                     [&](const auto &client) { return client.id == id && !client.alive; }))
+        return;
+    if (remove)
+    {
+        if (isModuleNode_ && isModuleNode_(id) && removeModuleNode_)
+        {
+            removeModuleNode_(id);
+            return;
+        }
+        forgetRemovedClient(id);
+        setSnapshot(snapshot_);
+    }
+    if (offlineNodeHandler_)
+        offlineNodeHandler_(id, remove);
+    if (!remove && sceneContext_.isSubGraph)
+    {
+        retryPendingLogicalConnections();
+        setSnapshot(snapshot_);
+    }
+}
+
+void PatchbayCanvas::forgetRemovedClient(const std::string &id)
+{
+    std::unordered_set<std::string> ports;
+    for (const auto &port : snapshot_.ports)
+        if (port.clientId == id)
+            ports.insert(port.id);
+    // Pending routes may reference ports no longer present in the latest snapshot.
+    for (const auto *edges : {&snapshot_.connections, &savedJackConnections_, &logicalConnections_,
+                              &pendingLogicalConnections_})
+        for (const auto &edge : *edges)
+        {
+            if (jackClientName(edge.sourcePortId) == id)
+                ports.insert(edge.sourcePortId);
+            if (jackClientName(edge.destinationPortId) == id)
+                ports.insert(edge.destinationPortId);
+        }
+    std::erase_if(snapshot_.clients, [&](const auto &client) { return client.id == id; });
+    forgetRemovedPorts(ports);
+    projectDirty_ = true;
+}
+
 void PatchbayCanvas::forgetRemovedPorts(const std::unordered_set<std::string> &ports)
 {
     if (ports.empty())
@@ -1273,9 +1383,14 @@ bool PatchbayCanvas::saveProject(const QString &filePath,
 {
     if (!migrationSource_.isEmpty() && QFileInfo(filePath) == QFileInfo(migrationSource_))
         return false;
+    auto project = snapshot_;
+    project.connections = projectConnections();
+    auto layout = rackLayout_;
+    for (const auto &id : pruneRemovedSplitters(project, modules))
+        layout.erase("main", id);
     const auto settings = patchbaySettings();
     QJsonArray clients;
-    for (const auto &client : snapshot_.clients)
+    for (const auto &client : project.clients)
     {
         clients.append(
             QJsonObject{{QStringLiteral("id"), QString::fromStdString(client.id)},
@@ -1289,10 +1404,10 @@ bool PatchbayCanvas::saveProject(const QString &filePath,
                         {QStringLiteral("alive"), client.alive}});
     }
 
-    const auto ports = savePorts(snapshot_.ports);
+    const auto ports = savePorts(project.ports);
 
     QJsonArray connections;
-    for (const auto &connection : projectConnections())
+    for (const auto &connection : project.connections)
     {
         connections.append(QJsonObject{
             {QStringLiteral("source"), QString::fromStdString(connection.sourcePortId)},
@@ -1301,7 +1416,7 @@ bool PatchbayCanvas::saveProject(const QString &filePath,
     }
 
     QJsonArray layouts;
-    for (const auto &client : snapshot_.clients)
+    for (const auto &client : project.clients)
     {
         const auto addLayout = [&layouts, &settings](const QString &key, QPointF fallback) {
             const auto xKey = QStringLiteral("layout/%1/x").arg(key);
@@ -1313,7 +1428,7 @@ bool PatchbayCanvas::saveProject(const QString &filePath,
         };
         const auto clientKey = QString::fromStdString(client.id);
         addLayout(clientKey, {client.x, client.y});
-        if (client.split && clientCanSplit(snapshot_, client.id))
+        if (client.split && clientCanSplit(project, client.id))
         {
             addLayout(clientKey + QStringLiteral("/input"), {client.x, client.y});
             addLayout(clientKey + QStringLiteral("/output"),
@@ -1336,8 +1451,8 @@ bool PatchbayCanvas::saveProject(const QString &filePath,
         return false;
     if (!migrationReport_.isEmpty() && (version == 3 || migrationReport_.contains("skipped")))
         root.insert("rackMigration", migrationReport_);
-    if (!rackLayout_.cabinets.empty())
-        root.insert(QStringLiteral("rackView"), rackLayout_.save());
+    if (!layout.cabinets.empty())
+        root.insert(QStringLiteral("rackView"), layout.save());
     const auto meterbridgeState = meterbridgeProjectStateFromService();
     root.insert(QStringLiteral("meters"),
                 meterbridgeState.value(QStringLiteral("meters")).toArray());
@@ -1440,6 +1555,7 @@ bool PatchbayCanvas::loadProject(const QString &filePath,
     for (const auto &layout : root.value("layouts").toArray())
         if (layout.toObject().value("key").toString().isEmpty())
             return false;
+    const auto removed = pruneRemovedSplitters(project, loadedModules);
     QJsonObject conversion;
     if (!WinJACKNexus::Patchbay::Rack::prepareProject(version, project, loadedModules, loadedSubGraphs,
                                                       conversion, migrationError_))
@@ -1467,12 +1583,16 @@ bool PatchbayCanvas::loadProject(const QString &filePath,
     {
         const auto item = value.toObject();
         const auto key = item.value(QStringLiteral("key")).toString();
+        if (removed.contains(key.section('/', 0, 0).toStdString()))
+            continue;
         settings.setValue(QStringLiteral("layout/%1/x").arg(key),
                           item.value(QStringLiteral("x")).toDouble());
         settings.setValue(QStringLiteral("layout/%1/y").arg(key),
                           item.value(QStringLiteral("y")).toDouble());
     }
     rackLayout_ = WinJACKNexus::Patchbay::Rack::Layout::read(root.value("rackView").toObject());
+    for (const auto &id : removed)
+        rackLayout_.erase("main", id);
     ++rackGeneration_;
     savedJackConnections_ = project.connections;
     jackConnectionRestoreRetries_ = 0;
@@ -1480,7 +1600,7 @@ bool PatchbayCanvas::loadProject(const QString &filePath,
     modules = std::move(loadedModules);
     subGraphs = std::move(loadedSubGraphs);
     controlDeckProjectState_ = switchValue.toString();
-    projectDirty_ = !migrationSource_.isEmpty();
+    projectDirty_ = !removed.empty() || !migrationSource_.isEmpty();
     return true;
 }
 
@@ -1774,7 +1894,7 @@ void PatchbayCanvas::setSnapshot(const Snapshot &snapshot)
     if (sceneContext_.isSubGraph)
     {
         restored.connections.clear();
-        for (const auto &connection : logicalConnections_)
+        for (const auto &connection : savedLogicalConnections())
         {
             if (visiblePortIds.contains(connection.sourcePortId) &&
                 visiblePortIds.contains(connection.destinationPortId))
@@ -1830,16 +1950,18 @@ void PatchbayCanvas::setSnapshot(const Snapshot &snapshot)
     scene()->clear();
 
     std::unordered_map<std::string, std::vector<PortInfo>> portsByClient;
+    std::unordered_set<std::string> offlineClients;
+    for (const auto &client : snapshot_.clients)
+        if (!client.alive)
+            offlineClients.insert(client.id);
     for (const auto &port : snapshot_.ports)
-    {
-        if (port.alive)
+        if (port.alive || offlineClients.contains(port.clientId))
             portsByClient[port.clientId].push_back(port);
-    }
 
     std::unordered_map<std::string, CanvasNode *> nodesByPort;
     for (const auto &client : snapshot_.clients)
     {
-        if (!client.alive || generatedClientIds.contains(client.id))
+        if (generatedClientIds.contains(client.id))
             continue;
 
         const auto addNode = [this, &client, &portsByClient, &nodesByPort, &selectedClientIds](
@@ -2002,8 +2124,6 @@ void PatchbayCanvas::setSnapshot(const Snapshot &snapshot)
 
     for (const auto &connection : snapshot_.connections)
     {
-        if (!connection.alive)
-            continue;
         const auto sourcePort = ports.find(connection.sourcePortId);
         const auto destinationPort = ports.find(connection.destinationPortId);
         if (sourcePort == ports.end() || destinationPort == ports.end())
@@ -2023,7 +2143,8 @@ void PatchbayCanvas::setSnapshot(const Snapshot &snapshot)
         line->setPath(
             connectionPath(sourceNode->second->portPosition(connection.sourcePortId),
                            destinationNode->second->portPosition(connection.destinationPortId)));
-        line->setPen(QPen(color, 2.5, Qt::SolidLine, Qt::RoundCap));
+        const bool offline = !connection.alive || !sourcePort->second->alive || !destinationPort->second->alive;
+        line->setPen(QPen(color, 2.5, offline ? Qt::DashLine : Qt::SolidLine, Qt::RoundCap));
         line->setZValue(-1.0);
         line->setFlag(QGraphicsItem::ItemIsSelectable);
         line->setData(1, QString::fromStdString(connection.sourcePortId));
@@ -2488,7 +2609,7 @@ void PatchbayCanvas::refreshTheme()
             std::find_if(snapshot_.ports.cbegin(), snapshot_.ports.cend(),
                          [&sourceId](const PortInfo &port) { return port.id == sourceId; });
         if (source != snapshot_.ports.cend())
-            line->setPen(QPen(wireColor(source->kind), 2.5, Qt::SolidLine, Qt::RoundCap));
+            line->setPen(QPen(wireColor(source->kind), 2.5, line->pen().style(), Qt::RoundCap));
     }
     scene()->update();
     viewport()->update();
@@ -2712,6 +2833,24 @@ void PatchbayCanvas::contextMenuEvent(QContextMenuEvent *event)
         if (menu.exec(event->globalPos()) == disconnect)
             editConnection(source, destination, false);
         return;
+    }
+
+    if (item && item->data(0).isValid())
+    {
+        const auto id = item->data(0).toString().toStdString();
+        const auto offline = [&] {
+            return std::any_of(snapshot_.clients.begin(), snapshot_.clients.end(),
+                               [&](const auto &client) { return client.id == id && !client.alive; });
+        };
+        if (offline())
+        {
+            auto *detect = canvasAction(menu, "action.redetect", "Detect again");
+            auto *remove = canvasAction(menu, "action.remove", "Delete node");
+            const auto *action = menu.exec(event->globalPos());
+            if (action == detect || action == remove)
+                offlineNodeAction(id, action == remove);
+            return;
+        }
     }
 
     // Keep the original scene point even while the native menu and file
@@ -3084,7 +3223,9 @@ bool PatchbayCanvas::editConnection(std::string source, std::string destination,
         !contains(logicalConnections_) && !contains(savedJackConnections_))
         return false;
     const auto project = rackGeneration_;
-    const bool pending = contains(pendingLogicalConnections_) ||
+    const bool offline = !connect && std::any_of(snapshot_.ports.begin(), snapshot_.ports.end(),
+        [&](const auto &port) { return !port.alive && (port.id == source || port.id == destination); });
+    const bool pending = offline || contains(pendingLogicalConnections_) ||
                          (valid != snapshot_.connections.end() && !valid->alive) ||
                          (valid == snapshot_.connections.end() && contains(savedJackConnections_));
     {

@@ -342,8 +342,12 @@ void Session::collectWires(PatchbayCanvas *graph)
     for (const auto &info : edges)
     {
         Wire wire{{context, info.sourcePortId}, {context, info.destinationPortId}, info.alive};
-        if (!socket(wire.source) && !socket(wire.target))
+        const auto *from = socket(wire.source);
+        const auto *to = socket(wire.target);
+        if (!from && !to)
             continue;
+        if ((from && !from->online) || (to && !to->online))
+            wire.alive = false;
         for (const auto *end : {&wire.source, &wire.target})
             if (!occupied_.try_emplace(*end, wires_.size()).second)
                 conflicts_.insert(*end);

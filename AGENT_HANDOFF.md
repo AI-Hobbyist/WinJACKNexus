@@ -1,5 +1,11 @@
 # Agent 交接手册
 
+## 2026-12-19 · 离线设备与已删除模块接线清理
+
+- COMPLETED。分支 broadcast-system，基线 98f9073。变更涉及 PatchbayCanvas、Library、RackSession、RackWindow、RackControls、RackDrawing、RackFront、RackRear、RackLeads、四语目录及清单、RackMigrationChecks、RackViewTests、机架指南和计划。原有未跟踪项保留。
+- Release 定向编译通过（build/offline-device-build2.log）。Windows 实窗 --monitor-orphan 71 项通过（build/offline-monitor-ui2.log），原工程临时副本清除 16 条失效分线器接线并逐条保留其余 54 条，临时补入 8 个监听测试输入后完成拖接、断开和重接。--offline-device 43 项通过（build/offline-device-ui2.log），验证离线虚线、重新检测失败保留、机架删除和已连接模块删除。初测遇到离线节点遮挡在线插孔及测试点击线缆菜单，调整层级、提示位置和测试落点后复测通过。在线 JACK 和实际设备恢复未验证。生命周期测试 SKIPPED (Prohibited by user policy)。
+- 记录时待单提交、推送并核对远端。打包目标 build/WinJACKNexus-Offline-Device-Overlay.zip（mod_patchbay.dll 和 locate 目录 5 个文件），清单记录提交，校验见 build/offline-device-package.log。未写入生产目录和用户工程。安装后重新打开原工程，确认监听设备已在线并重接，正常保存清除残留。旧文件仅对能识别的失效内置分线器自动清除，其他离线设备手动删除。保留原有 C4273 警告。
+
 ## 2026-12-19 · 分线器端口顺序与背板编号
 
 - COMPLETED。broadcast-system 基线 77ff5b7。修改接线盘 Library、RackSession、RackWindow、RackRear、RackWiring，RackViewTests 与 RackScaleChecks，机架计划和指南。仅修改显示顺序、编号和悬停信息。

@@ -56,10 +56,18 @@ void RackWindow::Impl::paint(QPainter &p)
             continue;
         p.save();
         p.setClipRect(strip.clip, Qt::IntersectClip);
+        if (!strip.device->online)
+            p.setOpacity(p.opacity() * PatchbayCanvas::offlineNodeOpacity());
         if (rear)
             paintRear(p, strip);
         else
             paintFront(p, strip);
+        if (!strip.device->online)
+        {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(style.text, 1, Qt::DashLine));
+            p.drawRect(strip.rect.adjusted(1, 1, -1, -1));
+        }
         if (moving && strip.key == *moving)
             p.fillRect(strip.rect.x(), strip.rect.y(), Style::gutter, strip.rect.height(), style.accent);
         p.restore();
@@ -183,6 +191,8 @@ void RackWindow::Impl::paintChassis(QPainter &p, const Strip &strip)
     p.save();
     p.setClipRect(strip.clip, Qt::IntersectClip);
     const auto r = strip.rect;
+    if (!strip.device->online)
+        p.setOpacity(p.opacity() * PatchbayCanvas::offlineNodeOpacity());
     const auto face = rear ? style.rear : style.front;
     if (!physical)
     {

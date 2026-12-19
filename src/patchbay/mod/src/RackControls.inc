@@ -470,7 +470,7 @@ void RackWindow::Impl::placeDevice(const Cabinet &cabinet, const Device &device,
             placeSplitter(strip);
         if (segment == 0 && strip.rect.intersects(strip.clip))
         {
-            if (strip.plugin())
+            if (strip.plugin() && device.online)
             {
                 auto [model, inserted] = models.try_emplace(strip.key);
                 if (inserted)
@@ -496,10 +496,22 @@ void RackWindow::Impl::placeActions(Strip &strip)
     const int top = rect.y() + (strip.device->plugin == "mod_midi_matrix" && !rear ? 13
                                 : strip.plugin()                                   ? 10
                                                                                    : 5);
-    int right = rect.right() - 10 - (rear && physical ? Style::dcWidth : 0);
+    int right = rect.right() - 10 - (rear && physical && strip.device->online ? Style::dcWidth : 0);
     auto add = [&](Icon icon, const QString &caption, std::function<void()> callback) {
         auto *button = action({key, 0, 10 + int(icon)}, icon, caption, std::move(callback));
         right -= Style::actionSize;
+        if (!strip.device->online)
+        {
+            auto *effect = qobject_cast<QGraphicsOpacityEffect *>(button->graphicsEffect());
+            if (!effect)
+            {
+                effect = new QGraphicsOpacityEffect(button);
+                button->setGraphicsEffect(effect);
+            }
+            effect->setOpacity(PatchbayCanvas::offlineNodeOpacity());
+        }
+        else if (button->graphicsEffect())
+            button->setGraphicsEffect(nullptr);
         place(button, {right, top, Style::actionSize, Style::actionSize}, strip.clip);
         right -= 5;
         return button;
@@ -508,6 +520,8 @@ void RackWindow::Impl::placeActions(Strip &strip)
         const auto *button = controls.at({key, 0, 10 + int(Icon::more)});
         menu(key, button->mapToGlobal(QPoint{0, button->height()}));
     });
+    if (!strip.device->online)
+        return;
     if (strip.io() || rear)
         placePower(strip, right, top);
     if (strip.io())
@@ -560,6 +574,14 @@ void RackWindow::Impl::menu(const Key &key, const QPoint &point)
     if (!device)
         return;
     QMenu menu(q);
+    QAction *detect = nullptr;
+    QAction *remove = nullptr;
+    if (!device->online)
+    {
+        detect = menu.addAction(rackText("action.redetect", "Detect again"));
+        remove = menu.addAction(rackText("rack.deleteDevice", "Delete device"));
+        menu.addSeparator();
+    }
     auto *graph = menu.addAction(rackText("rack.find", "Locate in graph"));
     auto *duplicate = menu.addAction(rackText("rack.newWindow", "Open in new window"));
     if (key.device == "@io")
@@ -571,6 +593,12 @@ void RackWindow::Impl::menu(const Key &key, const QPoint &point)
     const auto *choice = menu.exec(point);
     if (!choice || identity != generation || !session)
         return;
+    if (choice == detect || choice == remove)
+    {
+        if (auto *owner = session->canvas(key.context))
+            owner->offlineNodeAction(key.device, choice == remove);
+        return;
+    }
     if (choice == graph && session->showGraph)
         session->showGraph(key.context, key.device == "@io" ? Id{} : key.device);
     if (choice == duplicate && session->openWindow)
