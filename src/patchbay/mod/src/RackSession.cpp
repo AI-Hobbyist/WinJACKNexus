@@ -115,6 +115,21 @@ int Session::estimatedCurrent(const Id &context, const Device &device, const QSt
         value = {};
         value.worker = worker;
     }
+    const auto channels = std::count_if(device.sockets.begin(), device.sockets.end(), [&](const Socket &s) {
+        return s.key.context == context && s.kind == Core::PortKind::audio;
+    });
+    // Sample at the UI cadence even for stationary fans and short MIDI events.
+    const auto &settings = UI::ApplicationSettings::instance();
+    const auto elapsed = now - value.lastSignal;
+    if (value.lastSignal >= 0 && elapsed < 500 / settings.frameRate())
+        return value.milliamps;
+    const bool reset = value.lastSignal < 0 || elapsed > 250;
+    if (reset)
+        value.signal = {};
+    value.lastSignal = now;
+    const double amplitude = value.signal.advance(
+        reset ? 1000 / settings.frameRate() : int(elapsed), qRound(settings.rackFanWindowSeconds() * 1000),
+        signalStrength(context, device, !channels), !channels);
     if (now < value.nextDisplay)
         return value.milliamps;
     value.nextDisplay = now + 200;
@@ -135,9 +150,6 @@ int Session::estimatedCurrent(const Id &context, const Device &device, const QSt
         }
     }
 
-    const auto channels = std::count_if(device.sockets.begin(), device.sockets.end(), [&](const Socket &s) {
-        return s.key.context == context && s.kind == Core::PortKind::audio;
-    });
     const auto &type = device.plugin;
     double work = 0.5;
     if (type == "mod_vst_host")
@@ -149,7 +161,6 @@ int Session::estimatedCurrent(const Id &context, const Device &device, const QSt
         work = 1.5;
     else if (device.splitter || !channels)
         work = 0.3;
-    const double amplitude = signalStrength(context, device, !channels);
     value.milliamps = qRound(25 + 40 * work + 3 * std::min<int>(int(channels), 64) + 55 * work * amplitude);
     return value.milliamps;
 }

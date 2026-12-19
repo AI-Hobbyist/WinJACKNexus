@@ -9,18 +9,17 @@ bool RackWindow::reveal(const Endpoint &endpoint)
         return false;
     const auto jack = found->second;
     d->select(jack.owner.context);
-    const int x = d->x(d->currentIndex);
+    const int x = d->x(jack.column);
     if (x < 0 || x + d->width > width())
-        d->horizontal->setValue(d->currentIndex * d->stride());
+        d->horizontal->setValue(jack.column * d->stride());
     found = d->jacks.find(key);
     if (found == d->jacks.end())
         return false;
     if (!found->second.visible)
     {
-        const auto &column = d->columns.at(jack.owner.context);
-        const bool io = jack.owner.device == "@io";
-        auto *bar = io ? column.io : column.vertical;
-        const int target = (io ? column.boundary : column.content).center().y();
+        const auto &column = d->columns.at(jack.column);
+        auto *bar = column.vertical;
+        const int target = column.content.center().y();
         bar->setValue(bar->value() + found->second.center.y() - target);
     }
     d->rebuildWires();
@@ -144,7 +143,7 @@ bool RackWindow::Impl::emptySpace(QPoint pos) const
     for (const auto &marker : markers)
         if (marker.rect.contains(pos))
             return false;
-    for (const auto &[context, column] : columns)
+    for (const auto &column : columns)
         if (column.content.adjusted(style.railWidth, 0, -style.railWidth, 0).contains(pos) &&
             pos.y() >= column.occupied)
             return true;
@@ -348,12 +347,23 @@ void RackWindow::Impl::updateMove(double seconds)
 {
     insertion = {};
     moveIndex = -1;
-    const auto found = columns.find(moving->context);
-    if (found == columns.end() || !found->second.content.contains(pointer) ||
-        (pointer - moveStart).manhattanLength() < QApplication::startDragDistance())
+    if ((pointer - moveStart).manhattanLength() < QApplication::startDragDistance())
         return;
-    const auto area = found->second.content;
-    auto *bar = found->second.vertical;
+    if (seconds > 0 && (pointer.x() < 28 || pointer.x() > q->width() - 28))
+    {
+        panDistance += seconds * 510;
+        const int pixels = int(panDistance);
+        panDistance -= pixels;
+        horizontal->setValue(horizontal->value() + (pointer.x() < 28 ? -pixels : pixels));
+    }
+    const auto found = std::find_if(columns.begin(), columns.end(), [&](const Column &column) {
+        return !column.io && cabinets[column.group].context == moving->context && column.content.contains(pointer);
+    });
+    if (found == columns.end())
+        return;
+    const int destination = int(found - columns.begin());
+    const auto area = found->content;
+    auto *bar = found->vertical;
     const int direction = pointer.y() < area.top() + 18 ? -1 : pointer.y() > area.bottom() - 18 ? 1 : 0;
     if (seconds > 0 && direction && bar->maximum())
     {
@@ -370,6 +380,13 @@ void RackWindow::Impl::updateMove(double seconds)
     {
         if (strip.key.context != moving->context || strip.io() || strip.segment || strip.key == *moving)
             continue;
+        if (strip.cabinet < destination)
+        {
+            ++index;
+            continue;
+        }
+        if (strip.cabinet > destination)
+            break;
         const int height = deviceHeight(*strip.device, strip.segments, rear);
         line = strip.rect.top();
         if (pointer.y() < line + height / 2)
@@ -694,11 +711,11 @@ bool RackWindow::Impl::context(QContextMenuEvent *event)
         menu(key, event->globalPos());
         return true;
     }
-    for (const auto &[id, column] : columns)
+    for (const auto &column : columns)
     {
         if (!column.heading.united(column.content).contains(position))
             continue;
-        const auto context = id;
+        const auto context = cabinets[column.group].context;
         select(context);
         QMenu actions(q);
         session->populateDeviceMenu(actions, context);
@@ -727,9 +744,25 @@ bool RackWindow::Impl::tooltip(QHelpEvent *event)
     if (!session || drag)
         return false;
     QString text;
-    for (const auto &marker : markers)
-        if (marker.rect.contains(event->pos()))
-            text = session->describe(marker.key);
+    if (!rear)
+    {
+        for (const auto &[rect, key] : ioMeters)
+            if (rect.contains(event->pos()))
+                if (const auto *port = session->socket(key))
+                {
+                    text = explain(key) + "\n" +
+                           (port->output ? QStringLiteral("RETURN → EXT-OUT") : QStringLiteral("EXT-IN → SEND"));
+                    break;
+                }
+        if (text.isEmpty())
+            return false;
+    }
+    else
+    {
+        for (const auto &marker : markers)
+            if (marker.rect.contains(event->pos()))
+                text = session->describe(marker.key);
+    }
     if (text.isEmpty())
     {
         if (auto port = atSocket(event->pos(), true))

@@ -40,16 +40,17 @@ void RackWindow::Impl::paint(QPainter &p)
     const bool hasBackdrop = UI::ThemeBackground::paint(p, viewport(), "patchbay");
     p.setOpacity(UI::ThemeBackground::componentOpacity("patchbay"));
     panels.paint(p, viewport(), p.opacity(), [&](QPainter &layer) {
-        for (int i = 0; i < int(cabinets.size()); ++i)
-            if (x(i) < w && x(i) + width >= 0)
+        for (int i = 0; i < int(columns.size()); ++i)
+            if (x(i) < w && x(i) + stride() - style.gap >= 0)
                 paintColumn(layer, i, hasBackdrop);
         for (const auto &strip : strips)
             if (strip.rect.intersects(strip.clip))
                 paintChassis(layer, strip);
     });
-    for (int i = 0; i < int(cabinets.size()); ++i)
-        if (x(i) < w && x(i) + width >= 0)
+    for (int i = 0; i < int(columns.size()); ++i)
+        if (x(i) < w && x(i) + stride() - style.gap >= 0)
             paintHeading(p, i);
+    ioMeters.clear();
     for (const auto &strip : strips)
     {
         if (!strip.rect.intersects(strip.clip))
@@ -106,36 +107,38 @@ void RackWindow::Impl::paint(QPainter &p)
 
 void RackWindow::Impl::paintHeading(QPainter &p, int index)
 {
-    const auto &cabinet = cabinets[index];
-    const auto &column = columns.at(cabinet.context);
+    const auto &column = columns[index];
+    const auto &cabinet = cabinets[column.group];
     const auto header = column.heading;
     const int left = header.x(), y = header.y();
-    const auto signal = index == currentIndex ? style.accent : style.boundary;
+    const auto signal = column.group == currentIndex ? style.accent : style.boundary;
     box(p, header, style.header, style.edge);
     p.fillRect(left, y + 1, 4, header.height() - 2, signal);
-    label(p, {left + 14.0, double(y), 42, 36}, rackNumber(index), signal, Face::label, Qt::AlignCenter, true);
+    label(p, {left + 14.0, double(y), 42, 36}, rackNumber(column.group), signal, Face::label, Qt::AlignCenter, true);
     p.fillRect(left + 65, y + 9, 1, 18, style.edge);
     label(p, QRect(left + 81, y, width - 288, 36), cabinet.path, style.text, Face::title,
           Qt::AlignVCenter | Qt::AlignLeft, true);
+    const int part = index - groupStarts[column.group] + 1;
     const auto [in, out] = banks(cabinet.boundary, true);
-    label(p, {left + width - 211.0, double(y), 194, 36},
-          rackText("rack.summary", "{in} in  /  {out} out   ·   {devices} devices",
-                   {{"in", int(in.ports.size())},
-                    {"out", int(out.ports.size())},
-                    {"devices", int(cabinet.devices.size())}}),
+    const auto detail = column.io ? rackText("rack.io", "Rack I/O")
+                                  : rackText("rack.summary", "{in} in  /  {out} out   ·   {devices} devices",
+                                             {{"in", int(in.ports.size())},
+                                              {"out", int(out.ports.size())},
+                                              {"devices", int(cabinet.devices.size())}});
+    label(p, {left + width - 211.0, double(y), 194, 36}, detail + "   #" + QString::number(part),
           style.text, Face::label, Qt::AlignRight | Qt::AlignVCenter);
 }
 
 void RackWindow::Impl::paintColumn(QPainter &p, int index, bool hasBackdrop)
 {
-    const auto &column = columns.at(cabinets[index].context);
-    const int left = column.heading.x();
-    for (const auto &area : {column.boundary, column.content})
+    const auto &column = columns[index];
+    const auto area = column.content;
     {
+        const int left = area.left();
         p.save();
         p.setClipRect(area, Qt::IntersectClip);
-        const bool io = area.y() == column.boundary.y();
-        const int delta = (io ? column.io : column.vertical)->value() % Style::pitch;
+        const bool io = column.io;
+        const int delta = column.vertical->value() % Style::pitch;
         for (const int offset : {left, left + width - style.railWidth})
         {
             if (!physical)
@@ -161,10 +164,9 @@ void RackWindow::Impl::paintColumn(QPainter &p, int index, bool hasBackdrop)
             }
         }
         p.restore();
-    }
-    const int blankTop = std::max(column.occupied, column.content.top());
-    if (blankTop < bottom())
-    {
+        const int blankTop = std::max(column.occupied, area.top());
+        if (blankTop >= bottom())
+            return;
         const QRect empty{left + style.railWidth, blankTop, width - 2 * style.railWidth, bottom() - blankTop};
         // A theme underlay should remain visible through unoccupied rack space.
         C::drawSurface(p, QRectF(empty).adjusted(0.5, 0.5, -0.5, -0.5),
@@ -177,7 +179,7 @@ void RackWindow::Impl::paintColumn(QPainter &p, int index, bool hasBackdrop)
                 p.fillRect(QRect(empty.right() - 141, empty.bottom() - 36, 124, 24), style.blank);
             }
             label(p, QRect(empty.x() + 18, empty.bottom() - 36, 100, 24),
-                  rackNumber(index) + "    /    " + rackText("rack.free", "Free"), style.muted,
+                  rackNumber(column.group) + "    /    " + (io ? QStringLiteral("I/O") : rackText("rack.free", "Free")), style.muted,
                   Face::readout);
             label(p, QRect(empty.right() - 135, empty.bottom() - 36, 112, 24),
                   rackText("rack.space", "Empty space"), style.muted, Face::label,

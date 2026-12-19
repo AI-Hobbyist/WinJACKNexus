@@ -1,5 +1,18 @@
 # Agent 交接手册
 
+## 2026-12-19 · 机柜分组、参数恢复、信号负载和节点图拖线
+
+- COMPLETED。broadcast-system 基于 32f5076，本节随本次单一交付提交，推送后以 origin/broadcast-system 和 build/WinJACKNexus-Rack-Parameter-Recovery-Overlay.manifest.json 核对提交。仅纳入本次跟踪文件，原未跟踪资源保留。
+- PatchbayCanvas 拖线淡化无关节点与连线，恢复原透明度。RackWindow、Controls、Drawing、Leads、Rear、Wiring 按子图分组，I/O 与设备独立接续，支持同组跨柜排序。RackParameters、Front 修复暂时读失败后不再尝试的问题，I/O 编号与提示同步。RackFan、RackSession 共用信号窗口估算负载。同步计划、指南及 Develop/Node 定向用例。
+- PASS。Release 见 build/graph-focus-capture-build.log。Windows 实窗见 build/rack-recovery-ui2.log 66 项、rack-group-io-ui.log 60 项、rack-group-supply2.log 87 项、graph-focus-ui2.log 38 项。实窗图片位于 build/rack-images-recovery。原有头文件 C4273 警告保留。生命周期测试 SKIPPED (Prohibited by user policy)。
+- MANUAL/PENDING。未在用户第三方插件和实际 JACK 工程中复核。测试插件使用真实编辑器，控制读失败通过定向注入验证。生产目录未修改。交付后退出应用，覆盖 mod_patchbay.dll，再用原插件检查参数。
+
+## 2026-12-19 · 语言增量包纠正
+
+- COMPLETED。上一份本地 Offline-Device-Overlay 漏打包 ui.dll，生产目录仍是内嵌清单 12，外部语言目录已更新至 13。旧包停用。broadcast-system 本地及远端均为 32f5076，配套源码和编译产物已包含新版内嵌资源，错误仅在本地打包清单，无源码回滚或新推送。本次仅本地更新交接记录，原未跟踪文件保留。
+- PASS。配套 Release ui.dll 读取生产目录的四语语言文件，Windows 实窗 360 项见 build/host13-languages.log。build/host13-package.log 已核对安装基线、x64、CRC 和 SHA-256。已安装旧包时只需 WinJACKNexus-Language-13-Fix.zip，未安装时改用 WinJACKNexus-Offline-Device-Overlay-v2.zip。后续语言版本或必需键变动须一并打包内嵌清单和英文目录所在的 ui.dll。
+- 生产目录未写入，运行中实例未中断。退出后覆盖并启动待用户操作。生命周期测试 SKIPPED (Prohibited by user policy)。
+
 ## 2026-12-19 · 离线设备与已删除模块接线清理
 
 - COMPLETED。分支 broadcast-system，基线 98f9073。变更涉及 PatchbayCanvas、Library、RackSession、RackWindow、RackControls、RackDrawing、RackFront、RackRear、RackLeads、四语目录及清单、RackMigrationChecks、RackViewTests、机架指南和计划。原有未跟踪项保留。

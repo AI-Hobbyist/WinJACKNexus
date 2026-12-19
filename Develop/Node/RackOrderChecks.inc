@@ -1,4 +1,115 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+    void graphFocus()
+    {
+        root = addCabinet(main, QStringLiteral("录音"));
+        split = insert(root, "mod_signal_splitter");
+        sum = insert(root, "mod_signal_sum");
+        wire(root, port(root, split, true, 0), port(root, sum, false, 0));
+        settle();
+        auto snapshot = root->snapshot();
+        for (auto &client : snapshot.clients)
+        {
+            client.x = client.id == split ? 150 : client.id == sum ? 620 : -190;
+            if (client.id == split || client.id == sum)
+                client.y = 160;
+        }
+        root->setSnapshot(snapshot);
+        root->centerOn(455, 255);
+        settle();
+        QGraphicsItem *start{}, *end{}, *other{}, *line{};
+        for (auto *item : root->scene()->items())
+        {
+            const auto id = item->data(0).toString().toStdString();
+            if (id == split)
+                start = item;
+            else if (id == sum)
+                end = item;
+            else if (!id.empty())
+                other = item;
+            else if (item->data(1).isValid())
+                line = item;
+        }
+        expect(start && end && other && line, "graph focus fixture");
+        const auto original = start->opacity();
+        const auto a = root->mapFromScene(start->mapToScene(QPointF(start->boundingRect().width() - 4, 73)));
+        const auto b = root->mapFromScene(end->mapToScene(QPointF(4, 73)));
+        auto *view = root->viewport();
+        expect(view->rect().contains(a) && view->rect().contains(b), "visible graph pins");
+        QTest::mousePress(view, Qt::LeftButton, {}, a);
+        QTest::mouseMove(view, (a + b) / 2, 20);
+        expect(start->opacity() == original && end->opacity() < original && line->opacity() < original,
+               "only source remains prominent");
+        QTest::mouseMove(view, b, 20);
+        capture(window, "graph-drag-focus");
+        expect(end->opacity() == original && other->opacity() < original, "hovered target highlighted");
+        QTest::mouseRelease(view, Qt::LeftButton, {}, b);
+        settle();
+        expect(root->snapshot().connections.size() == snapshot.connections.size() + 1, "connection accepted");
+        for (auto *item : root->scene()->items())
+            if (item->data(0).isValid() || item->data(1).isValid())
+                expect(item->opacity() == original, "graph opacity restored");
+    }
+
+    void rackGroup()
+    {
+        root = addCabinet(main, QStringLiteral("舞台"));
+        voice = addCabinet(root, QStringLiteral("录音"));
+        const auto context = root->sceneContext().id;
+        sum = insert(root, "mod_signal_sum");
+        split = insert(root, "mod_signal_splitter");
+        wire(root, boundary(root, "audio_in", 0), port(root, split, false, 0));
+        wire(root, port(root, split, true, 0), port(root, sum, false, 0));
+        wire(root, port(root, sum, true, 0), boundary(voice, "audio_in", 0));
+        for (int n = 2; n < 20; ++n)
+            expect(voice->addInterfaceNode("audio_in", {}), "expand nested I/O");
+        showRack(context, 1408, 440);
+        const auto original = session->wires();
+        auto *scroll = rack->findChild<QScrollBar *>("rack.horizontal");
+        expect(scroll && scroll->maximum() && original.size() == 3, "grouped rack wiring");
+        const UI::Controls::RackStyle style(*rack);
+        scroll->setValue(style.normalWidth + style.gap);
+        settle();
+        auto handle = [&](const Id &id) -> QToolButton * {
+            for (auto *button : rack->findChildren<QToolButton *>("rack.handle"))
+                if (button->isVisible() && button->property("rack.client").toString().toStdString() == id)
+                    return button;
+            expect(false, "visible grouped drag handle");
+            return nullptr;
+        };
+        const auto first = handle(sum)->geometry().center();
+        expect(first.x() < handle(split)->x(), "short viewport continues devices horizontally");
+        QTest::mousePress(handle(split), Qt::LeftButton);
+        mouse(QEvent::MouseMove, first);
+        mouse(QEvent::MouseButtonRelease, first);
+        settle();
+        expect(handle(split)->x() < handle(sum)->x() &&
+                   main->rackLayout().cabinets.at(context).order == std::vector<Id>{split, sum} &&
+                   session->wires() == original, "cross-column drag preserves wiring");
+        capture(rack, "rack-group-drag");
+        rack->resize(1408, 740);
+        rack->locate(context);
+        settle();
+        expect(handle(split)->x() > style.normalWidth && handle(split)->y() < handle(sum)->y(),
+               "I/O stays separate after resizing");
+        rack->setRear(true);
+        settle(420);
+        capture(rack, "rack-group-wiring");
+        rack->resize(1408, 440);
+        rack->locate(voice->sceneContext().id);
+        settle();
+        const auto a = rack->socketCenter(endpoint(voice, boundary(voice, "audio_in", 0)));
+        const auto b = rack->socketCenter(endpoint(voice, boundary(voice, "audio_in", 19)));
+        capture(rack, "rack-io-continuation");
+        expect(a && b && a->x() < style.normalWidth && b->x() > style.normalWidth,
+               "I/O continues on another dedicated column");
+        rack->setRear(false);
+        settle();
+        capture(rack, "rack-io-meters");
+        settle();
+        expect(rack->target() == voice->sceneContext().id && session->wires() == original,
+               "nested group retains routing and identity");
+    }
+
     void deviceOrder()
     {
         root = addCabinet(main, QStringLiteral("舞台"));

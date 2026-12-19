@@ -567,6 +567,10 @@ int main(int argc, char **argv)
             run.splitters();
         else if (app.arguments().contains("--sends"))
             run.mixerSends();
+        else if (app.arguments().contains("--graph-focus"))
+            run.graphFocus();
+        else if (app.arguments().contains("--rack-group"))
+            run.rackGroup();
         else if (app.arguments().contains("--order"))
             run.deviceOrder();
         else if (app.arguments().contains("--offline-device"))
@@ -585,6 +589,8 @@ int main(int argc, char **argv)
             run.languages();
         else if (app.arguments().contains("--parameters"))
             run.parameters();
+        else if (app.arguments().contains("--rack-recovery"))
+            run.rackRecovery();
         else if (app.arguments().contains("--vst"))
             run.vst();
         else if (app.arguments().contains("--panels"))

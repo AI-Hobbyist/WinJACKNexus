@@ -176,6 +176,8 @@ class MOD_PATCHBAY_API Session final : public QObject
     struct SupplyReading
     {
         QString worker;
+        SignalWindow signal;
+        qint64 lastSignal{-1};
         qint64 nextDisplay{}, nextSample{};
         double elapsedMs{}, cpuMs{}, processLoad{};
         int milliamps{};

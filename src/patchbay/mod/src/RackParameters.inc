@@ -41,7 +41,7 @@ void RackWindow::Impl::endGesture()
 bool RackWindow::Impl::setParameter(const Key &key, const QString &id, double value)
 {
     auto found = models.find(key);
-    if (found == models.end())
+    if (found == models.end() || !found->second.available)
         return false;
     auto &model = found->second;
     const bool discrete = !gesture || gesture->first != key || gesture->second != id;
@@ -176,7 +176,49 @@ void RackWindow::Impl::updateParameters()
     for (auto &[key, model] : models)
     {
         if (!model.available)
+        {
+            // The editor and parameter reads share a dispatcher. Keep the last
+            // display while it is busy, and never send edits via a stale model.
+            if (!model.failure.isValid())
+            {
+                model.failure.start();
+                model.retryAt = 200;
+            }
+            const auto elapsed = model.failure.elapsed();
+            if (elapsed < model.retryAt)
+                continue;
+            const auto *device = session->device(key.context, key.device);
+            if (!device || !device->online)
+                continue;
+            PanelModel fresh;
+            if (fresh.load(session, key.context, *device))
+            {
+                const bool rebuild = model.failedRead.isEmpty() || model.generation != fresh.generation ||
+                                     model.revision != fresh.revision || model.plugin != fresh.plugin;
+                if (rebuild || fresh.refresh(model.failedRead))
+                {
+                    if (model.reported &&
+                        status == rackText("rack.paramUnavailable", "Parameter controls unavailable"))
+                        status.clear();
+                    if (!rebuild)
+                        fresh.mappings = model.mappings;
+                    if (rebuild || model.reported)
+                        dirty = true;
+                    model = std::move(fresh);
+                    continue;
+                }
+            }
+            if (elapsed >= 1000 && !model.reported)
+            {
+                model.reported = true;
+                for (const auto &[control, widget] : controls)
+                    if (control.key == key && widget->property("rack.parameter").isValid())
+                        widget->setEnabled(false);
+                notify(rackText("rack.paramUnavailable", "Parameter controls unavailable"));
+            }
+            model.retryAt = model.failure.elapsed() + (model.reported ? 1000 : 250);
             continue;
+        }
         QJsonArray ids;
         std::vector<QWidget *> visible;
         for (const auto &[control, widget] : controls)
@@ -191,10 +233,11 @@ void RackWindow::Impl::updateParameters()
             continue;
         if (!model.refresh(ids))
         {
-            for (auto *widget : visible)
-                widget->setEnabled(false);
-            notify(rackText("rack.paramUnavailable", "Parameter controls unavailable"));
-            dirty = true;
+            if (gesture && gesture->first == key)
+                endGesture();
+            model.failedRead = ids;
+            model.failure.start();
+            model.retryAt = 200;
             continue;
         }
         for (auto *widget : visible)
@@ -280,7 +323,8 @@ bool RackWindow::Impl::parameterEvent(QObject *object, QEvent *event)
             pinStart = q->mapFromGlobal(mouse->globalPosition().toPoint());
             return true;
         }
-        if (dynamic_cast<C::ConsoleKnob *>(widget) && mouse->pos().y() < widget->height() - 20)
+        if (models.at(key).available && dynamic_cast<C::ConsoleKnob *>(widget) &&
+            mouse->pos().y() < widget->height() - 20)
         {
             endGesture();
             const auto id = widget->property("rack.parameter").toString();

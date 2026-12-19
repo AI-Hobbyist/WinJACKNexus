@@ -72,11 +72,12 @@ struct Key
 
 struct Column
 {
+    int group{};
+    bool io{};
+    int first{}, end{}, length{};
     QRect heading;
-    QRect boundary;
     QRect content;
     C::ScrollBarField *vertical{};
-    C::ScrollBarField *io{};
     int occupied{};
 };
 
@@ -148,6 +149,7 @@ struct Jack
     bool muted{};
     int captionWidth{};
     bool hasCaption = true;
+    int column{};
     QRect captionRect() const
     {
         return {center.x() - captionWidth / 2, center.y() - 34, captionWidth, 18};
@@ -284,17 +286,26 @@ struct RackWindow::Impl
     QPointer<Session> session;
     Style style;
     std::vector<Cabinet> cabinets;
-    std::map<Id, Column> columns;
+    std::vector<Column> columns;
+    std::vector<int> groupStarts;
     std::vector<Strip> strips;
     std::map<Key, std::vector<PortRow>> rows;
     std::map<ControlKey, QWidget *> controls;
-    std::map<Key, ParameterModel> models;
+    struct PanelModel : ParameterModel
+    {
+        QElapsedTimer failure;
+        qint64 retryAt{};
+        bool reported{};
+        QJsonArray failedRead;
+    };
+    std::map<Key, PanelModel> models;
     std::map<Key, Common::SplitterConfig> splitters;
     std::optional<ControlKey> draggingPin;
     QPoint pinStart;
     std::optional<std::pair<Key, QString>> gesture;
     std::set<QWidget *> placed;
     std::map<Endpoint, Jack> jacks;
+    std::vector<std::pair<QRect, Endpoint>> ioMeters;
     std::vector<Endpoint> socketOrder;
     std::map<WireId, Lead> leads;
     std::vector<Marker> markers;
@@ -554,7 +565,8 @@ void RackWindow::locate(const Id &context)
 {
     d->synchronize();
     d->select(context);
-    d->horizontal->setValue(d->currentIndex * d->stride());
+    if (d->currentIndex < int(d->groupStarts.size()))
+        d->horizontal->setValue(d->groupStarts[d->currentIndex] * d->stride());
     d->reflow();
     setFocus(Qt::OtherFocusReason);
 }
@@ -573,7 +585,7 @@ void RackWindow::setRear(bool enabled)
     for (const auto &strip : d->strips)
         if (!strip.io() && strip.rect.intersects(strip.clip))
         {
-            const auto &column = d->columns.at(strip.key.context);
+            const auto &column = d->columns.at(strip.cabinet);
             anchors.try_emplace(strip.key.context, strip.key.device, strip.rect.y() - column.content.y());
         }
     d->rear = enabled;
@@ -588,7 +600,7 @@ void RackWindow::setRear(bool enabled)
         const auto found = anchors.find(strip.key.context);
         if (!strip.segment && found != anchors.end() && strip.key.device == found->second.first)
         {
-            auto &column = d->columns.at(strip.key.context);
+            auto &column = d->columns.at(strip.cabinet);
             const QSignalBlocker block(column.vertical);
             column.vertical->setValue(column.vertical->value() + strip.rect.top() - column.content.top() -
                                       found->second.second);
@@ -659,13 +671,14 @@ void RackWindow::wheelEvent(QWheelEvent *event)
                       std::abs(event->angleDelta().x()) > std::abs(event->angleDelta().y());
     if (!horizontal)
     {
-        for (const auto &[context, c] : d->columns)
+        for (const auto &c : d->columns)
         {
             if (!c.heading.united(c.content).contains(event->position().toPoint()))
                 continue;
-            d->select(context);
-            scroll =
-                c.boundary.contains(event->position().toPoint()) && c.io->maximum() > 0 ? c.io : c.vertical;
+            d->select(d->cabinets[c.group].context);
+            scroll = c.vertical;
+            if (!scroll->maximum())
+                scroll = d->horizontal;
             break;
         }
     }
@@ -679,16 +692,13 @@ void RackWindow::wheelEvent(QWheelEvent *event)
 
 void RackWindow::mousePressEvent(QMouseEvent *event)
 {
-    for (const auto &[context, column] : d->columns)
+    for (const auto &column : d->columns)
     {
         if (column.heading.united(column.content).contains(event->pos()))
         {
-            d->select(context);
+            d->select(d->cabinets[column.group].context);
             if (event->button() == Qt::LeftButton && column.heading.contains(event->pos()))
-            {
-                locate(context);
                 return;
-            }
             break;
         }
     }

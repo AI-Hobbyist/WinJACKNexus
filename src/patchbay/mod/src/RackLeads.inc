@@ -101,9 +101,9 @@ void RackWindow::Impl::rebuildWires()
             }
             else
             {
-                const auto &column = columns.at(jack->owner.context);
-                const auto &area = jack->owner.device == "@io" ? column.boundary : column.content;
-                const int index = (area.x() + horizontal->value() - style.gap) / stride();
+                const auto &column = columns.at(jack->column);
+                const auto &area = column.content;
+                const int index = column.group;
                 const bool above = jack->center.y() < area.top() + style.socketRadius;
                 const bool below = jack->center.y() > area.bottom() - style.socketRadius;
                 const bool left = jack->center.x() < bounds.left() + style.socketRadius;
@@ -401,13 +401,12 @@ void RackWindow::Impl::advanceWires(double seconds)
         {
             if (pointer.x() < 28 || pointer.x() >= q->width() - 28)
                 horizontal->setValue(horizontal->value() + (pointer.x() < 28 ? -pixels : pixels));
-            for (auto &[id, column] : columns)
+            for (auto &column : columns)
             {
-                if (!column.content.united(column.boundary).contains(pointer))
+                if (!column.content.contains(pointer))
                     continue;
-                const bool io = column.boundary.contains(pointer);
-                const auto area = io ? column.boundary : column.content;
-                auto *bar = io ? column.io : column.vertical;
+                const auto area = column.content;
+                auto *bar = column.vertical;
                 const int scrollBy = pointer.y() < area.top() + 18      ? -pixels
                                      : pointer.y() > area.bottom() - 18 ? pixels
                                                                         : 0;

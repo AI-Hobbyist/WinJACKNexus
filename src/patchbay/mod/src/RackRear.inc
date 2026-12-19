@@ -8,7 +8,7 @@ void RackWindow::Impl::positionRear(Strip &strip)
         const QRect extent(point.x() - radius, point.y() - radius, 2 * radius + 1, 2 * radius + 1);
         jacks[socket.key] = {
             point, strip.clip,        strip.key,  index, segment, socket.output, strip.clip.contains(extent),
-            muted, std::abs(caption), caption > 0};
+            muted, std::abs(caption), caption > 0, strip.cabinet};
     };
     if (!strip.groups.empty())
     {

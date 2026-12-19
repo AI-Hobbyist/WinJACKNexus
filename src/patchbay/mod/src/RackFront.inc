@@ -22,7 +22,7 @@ void RackWindow::Impl::paintFront(QPainter &p, const Strip &strip)
         {
             if (name.isEmpty() && !model->second.name.isEmpty())
                 name = model->second.name;
-            if (model->second.mappings.empty())
+            if (model->second.mappings.empty() && (model->second.available || model->second.reported))
                 label(p, strip.parameterRect().adjusted(8, 55, -8, -9),
                       !model->second.available
                           ? rackText("rack.paramUnavailable", "Parameter controls unavailable")
@@ -144,8 +144,14 @@ void RackWindow::Impl::paintMeters(QPainter &p, const Strip &strip, const Bank &
         const int center = start + pitch * j + pitch / 2;
         const auto *sample = port.online ? session->reading(strip.key.context, port.meterPort) : nullptr;
         const QRectF meter(center - 5, top, 10, meterHeight);
-        label(p, QRect(center - pitch / 2, top - 20, pitch, 18), portCaption(port), style.meter.labelColor,
-              Face::readout, Qt::AlignCenter);
+        const QRect caption(center - pitch / 2, top - 20, pitch, 18);
+        label(p, caption, strip.io() ? QString::number(bank.range.first + j + 1) : portCaption(port),
+              style.meter.labelColor, Face::readout, Qt::AlignCenter);
+        if (strip.io())
+        {
+            const QRect column(caption.x(), caption.y(), pitch, meterHeight + 37);
+            ioMeters.emplace_back(column.intersected(strip.clip), port.key);
+        }
         if (port.kind != Core::PortKind::audio)
         {
             C::drawMarker(p, meter.center(), 5, sample && sample->active ? style.cableMidi : style.blank,

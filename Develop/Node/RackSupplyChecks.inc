@@ -39,6 +39,8 @@
         back->activateWindow();
         settle(480);
         auto rearSwitch = [&](const Id &owner, const Id &id) {
+            if (back->target() != owner)
+                back->locate(owner);
             for (auto *button : back->findChildren<QToolButton *>("rack.rocker"))
                 if (button->isVisible() &&
                     button->property("rack.context").toString().toStdString() == owner &&
@@ -48,6 +50,14 @@
             return static_cast<QToolButton *>(nullptr);
         };
         auto front = [&](const Id &id, const char *name) {
+            const auto &owner = (id == deck || id == midi || id == mixer) ? sub : context;
+            if (rack->target() != owner)
+                rack->locate(owner);
+            if (id == mixer)
+            {
+                auto *scroll = rack->findChild<QScrollBar *>("rack.horizontal");
+                scroll->setValue(scroll->maximum());
+            }
             return static_cast<QToolButton *>(rackControl(id, name));
         };
         auto press = [&](QToolButton *button) {
@@ -75,6 +85,20 @@
         sampleClock.start();
         settle(260);
         const auto idle = current(gain);
+        auto &settings = UI::ApplicationSettings::instance();
+        settings.setRackFanMode(UI::ApplicationSettings::RackFanMode::stationary);
+        level = 0.01f;
+        settle(530);
+        const int quiet = current(gain);
+        expect(quiet > idle + 2, "low-level audio affects estimated current with static fan");
+        settings.setRackFanMode(UI::ApplicationSettings::RackFanMode::constant);
+        level = 0;
+        settle(280);
+        expect(current(gain) > idle, "power follows the signal window in fixed fan mode");
+        settings.setRackFanWindowSeconds(0.1);
+        expect(QTest::qWaitFor([&] { return current(gain) == idle; }, 1200), "short window clears old energy");
+        settings.setRackFanWindowSeconds(2.0);
+        settings.setRackFanMode(UI::ApplicationSettings::RackFanMode::signal);
         level = 0.83f;
         const bool responded = QTest::qWaitFor([&] { return current(gain) > idle; }, 1000);
         settle(230);
@@ -134,6 +158,7 @@
                "keyboard toggle changes only the selected cabinet");
         expect(session->wires() == cables && host.loadedModuleNodes_.size() == 6,
                "all cables and instances preserved");
+        rack->locate(context);
         rack->raise();
         rack->activateWindow();
         settle(260);

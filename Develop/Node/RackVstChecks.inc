@@ -48,7 +48,7 @@
         return workers;
     }
 
-    void checkFixtureEditor(const Id &client, const QString &parameter, std::set<DWORD> &eligible,
+    HWND checkFixtureEditor(const Id &client, const QString &parameter, std::set<DWORD> &eligible,
                             const QString &image)
     {
         QTest::mouseClick(rackControl(client, "rack.editor"), Qt::LeftButton);
@@ -82,6 +82,99 @@
                "editor gain gesture");
         expect(QTest::qWaitFor([&] { return nearValue(dial(client, parameter)->value(), 0.75); }, 2000),
                "external editor gesture reached the existing rack control");
+        return editor;
+    }
+
+    void rackRecovery()
+    {
+        root = addCabinet(main, QStringLiteral("Studio"));
+        const auto context = root->sceneContext().id;
+        const auto vst2 = fixture(root, 2, 32, false);
+        const auto vst3 = fixture(root, 3, 64, false);
+        wire(root, boundary(root, "audio_in", 0), port(root, vst2, false, 0));
+        wire(root, boundary(root, "audio_in", 1), port(root, vst3, false, 0));
+        wire(root, port(root, vst2, true, 0), boundary(root, "audio_out", 0));
+        wire(root, port(root, vst3, true, 0), boundary(root, "audio_out", 1));
+        auto &dsp = graph();
+        QObject::connect(&sampleClock, &QTimer::timeout, &sampleClock, [&] {
+            constexpr uint32_t frames = 128;
+            if (!dsp.begin(frames))
+                expect(false, "real VST audio block");
+            for (int i = 0; i < 2; ++i)
+                std::fill_n(dsp.audio(dsp.slot(boundary(root, "audio_in", i))), frames, 0.5f);
+            dsp.process(frames, position);
+            position += frames;
+        });
+        UI::bindRefreshTimer(sampleClock, &sampleClock);
+        sampleClock.start();
+        showRack(context, 1408, 740);
+        const auto original = session->wires();
+        const auto workers = fixtureWorkers();
+        auto eligible = workers;
+        const auto closeEditor = [&](const Id &id, const QString &param, const QString &shot) {
+            const auto editor = checkFixtureEditor(id, param, eligible, shot);
+            expect(PostMessageW(editor, WM_CLOSE, 0, 0) &&
+                       QTest::qWaitFor([&] { return !IsWindow(editor); }, 2000),
+                   "only the visible plug-in editor closed");
+            settle(400);
+            expect(nearValue(dial(id, param)->value(), 0.75), "editor close keeps mapped level");
+        };
+        closeEditor(vst2, "0", "editor-vst2");
+        closeEditor(vst3, "100", "editor-vst3");
+        // Drop control replies only. The worker, DSP, editor and widgets are real.
+        auto request = session->request;
+        int dropped = 0;
+        bool interrupt = true;
+        session->request = [&](const Id &graphId, const Id &id, const QJsonObject &data) {
+            auto reply = request(graphId, id, data);
+            if (id == vst3 && interrupt && data.value("op") == "read")
+            {
+                ++dropped;
+                return QJsonObject{};
+            }
+            return reply;
+        };
+        QPointer<Knob> knob = dial(vst3, "100");
+        const bool interrupted = QTest::qWaitFor([&] { return dropped > 0; }, 500);
+        interrupt = false;
+        settle(450);
+        expect(interrupted && knob && knob == dial(vst3, "100") && nearValue(knob->value(), 0.75),
+               "one lost read preserves the widget and last gain");
+        interrupt = true;
+        expect(QTest::qWaitFor([&] { return knob && !knob->isEnabled(); }, 2500),
+               "sustained read failure disables the stale mapping");
+        interrupt = false;
+        expect(QTest::qWaitFor([&] {
+                   for (auto *widget : rack->findChildren<QWidget *>("rack.parameter"))
+                       if (widget->isVisible() && widget->isEnabled() &&
+                           widget->property("rack.client").toString().toStdString() == vst3 &&
+                           widget->property("rack.parameter").toString() == "100")
+                           return true;
+                   return false;
+               }, 3000), "readback resumes without reopening the rack");
+        session->request = request;
+        auto model = parameterModel(root, vst3);
+        expect(model.change("100", 0.625), "write after recovery");
+        settle(250);
+        expect(nearValue(dial(vst3, "100")->value(), 0.625) && workers == fixtureWorkers() &&
+                   original == session->wires(), "same workers and routing, restored parameter feedback");
+        for (int ch = 0; ch < 2; ++ch)
+            expect(dsp.audio(dsp.slot(boundary(root, "audio_out", ch)))[0] > 0, "continuous DSP output");
+        capture(rack, "rack-recovered");
+        const auto tooltip = [&](QPoint at, const QString &name, const QString &pair) {
+            QHelpEvent tip(QEvent::ToolTip, at, rack->mapToGlobal(at));
+            QApplication::sendEvent(rack, &tip);
+            const auto text = QToolTip::text();
+            report(text);
+            expect(text.contains(name) && text.contains(pair), "real name and rack I/O pair");
+            QToolTip::hideText();
+            settle(320);
+        };
+        tooltip({129, 154}, "Sub Graph Audio In 1", "EXT-IN → SEND");
+        tooltip({129, 190}, "Sub Graph Audio In 1", "EXT-IN → SEND");
+        tooltip({237, 195}, "Sub Graph MIDI In 1", "EXT-IN → SEND");
+        tooltip({477, 234}, "Sub Graph Audio Out 1", "RETURN → EXT-OUT");
+        sampleClock.stop();
     }
 
     void vst()

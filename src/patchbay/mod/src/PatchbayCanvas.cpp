@@ -30,6 +30,7 @@
 #include <WinJACKNexus/UI/Controls.hpp>
 #include <WinJACKNexus/UI/LocalizedText.hpp>
 #include <WinJACKNexus/UI/ThemeCore.hpp>
+#include <WinJACKNexus/UI/RackStyle.hpp>
 #include <WinJACKNexus/UI/ThemeBackground.hpp>
 #include <WinJACKNexus/UI/ThemeManager.hpp>
 
@@ -3296,6 +3297,42 @@ void PatchbayCanvas::activatePort(const std::string &portId)
     editConnection(source.id, destination.id, true);
 }
 
+namespace
+{
+constexpr int beforeDragOpacity = 6;
+constexpr int dragFade = 7;
+
+void focusDrag(PatchbayCanvas &canvas, const std::string &source, const CanvasNode *target,
+               const QGraphicsPathItem *hidden, bool begin)
+{
+    const auto fade = begin ? WinJACKNexus::UI::Controls::RackStyle(canvas).cableUnselectedOpacity : 1.0;
+    for (auto *item : canvas.scene()->items())
+    {
+        auto *node = dynamic_cast<CanvasNode *>(item);
+        if (!node && !dynamic_cast<CanvasConnection *>(item))
+            continue;
+        if (begin)
+        {
+            item->setData(beforeDragOpacity, item->opacity());
+            item->setData(dragFade, fade);
+        }
+        const auto original = item->data(beforeDragOpacity);
+        if (!original.isValid())
+            continue;
+        if (source.empty())
+        {
+            item->setOpacity(original.toReal());
+            item->setData(beforeDragOpacity, {});
+            item->setData(dragFade, {});
+            continue;
+        }
+        const bool active = node && (node == target || node->containsPort(source));
+        const auto factor = active ? 1.0 : item->data(dragFade).toReal();
+        item->setOpacity(item == hidden ? 0.0 : original.toReal() * factor);
+    }
+}
+} // namespace
+
 void PatchbayCanvas::beginPortDrag(const std::string &portId, const QPointF &position)
 {
     const auto port = std::find_if(snapshot_.ports.cbegin(), snapshot_.ports.cend(),
@@ -3304,6 +3341,7 @@ void PatchbayCanvas::beginPortDrag(const std::string &portId, const QPointF &pos
         return;
 
     draggedPortId_ = portId;
+    focusDrag(*this, portId, nullptr, nullptr, true);
     if (portDragPreview_ != nullptr)
     {
         scene()->removeItem(portDragPreview_);
@@ -3339,8 +3377,7 @@ void PatchbayCanvas::beginConnectionDrag(const std::string &sourcePortId,
             break;
         }
     }
-    if (draggedConnectionLine_ != nullptr)
-        draggedConnectionLine_->setOpacity(0.0);
+    focusDrag(*this, sourcePortId, nullptr, draggedConnectionLine_, true);
 
     CanvasNode *sourceNode = nullptr;
     for (auto *item : scene()->items())
@@ -3371,6 +3408,7 @@ void PatchbayCanvas::updateConnectionDrag(const QPointF &position)
     if (source == snapshot_.ports.cend())
         return;
     const auto *node = dynamic_cast<CanvasNode *>(scene()->itemAt(position, QTransform()));
+    focusDrag(*this, source->id, node, draggedConnectionLine_, false);
     const bool compatible = !node;
     CanvasNode *sourceNode = nullptr;
     for (auto *item : scene()->items())
@@ -3404,8 +3442,7 @@ void PatchbayCanvas::finishConnectionDrag(const QPointF &position)
         delete portDragPreview_;
         portDragPreview_ = nullptr;
     }
-    if (draggedConnectionLine_ != nullptr)
-        draggedConnectionLine_->setOpacity(1.0);
+    focusDrag(*this, {}, nullptr, nullptr, false);
     draggedConnectionLine_ = nullptr;
 
     if (!wasMoved)
@@ -3427,6 +3464,7 @@ void PatchbayCanvas::updatePortDrag(const QPointF &position)
     if (source == snapshot_.ports.cend())
         return;
     const auto *node = dynamic_cast<CanvasNode *>(scene()->itemAt(position, QTransform()));
+    focusDrag(*this, source->id, node, nullptr, false);
     const auto targetId = node == nullptr ? std::string() : node->portIdAt(position);
     const auto target =
         std::find_if(snapshot_.ports.cbegin(), snapshot_.ports.cend(),
@@ -3456,6 +3494,7 @@ void PatchbayCanvas::finishPortDrag(const QPointF &position)
     if (draggedPortId_.empty())
         return;
     const auto sourceId = std::exchange(draggedPortId_, {});
+    focusDrag(*this, {}, nullptr, nullptr, false);
     if (portDragPreview_ != nullptr)
     {
         scene()->removeItem(portDragPreview_);
@@ -3527,6 +3566,8 @@ void PatchbayCanvas::scheduleSnapshotRefresh()
 
 void PatchbayCanvas::cancelDragState()
 {
+    if (portDragPreview_)
+        focusDrag(*this, {}, nullptr, nullptr, false);
     if (portDragPreview_ != nullptr)
     {
         scene()->removeItem(portDragPreview_);

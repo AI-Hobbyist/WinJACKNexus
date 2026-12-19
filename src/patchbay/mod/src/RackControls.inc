@@ -13,11 +13,13 @@ void RackWindow::Impl::setup()
     horizontal = new C::ScrollBarField(Qt::Horizontal, q);
     horizontal->setObjectName("rack.horizontal");
     QObject::connect(horizontal, &QScrollBar::valueChanged, q, [this] {
-        if (!layingOut && (x(currentIndex) + width <= 0 || x(currentIndex) >= q->width()) &&
-            !cabinets.empty())
-            select(cabinets[std::clamp((horizontal->value() + style.gap) / stride(), 0,
-                                       int(cabinets.size()) - 1)]
-                       .context);
+        if (!layingOut && !columns.empty())
+        {
+            const int first = std::clamp(horizontal->value() / stride(), 0, int(columns.size()) - 1);
+            const int last = std::min(int(columns.size()) - 1, (horizontal->value() + q->width() - 1) / stride());
+            if (currentIndex < columns[first].group || currentIndex > columns[last].group)
+                select(cabinets[columns[first].group].context);
+        }
         reflow();
     });
     listButton = new C::IconActionButton(q);
@@ -298,50 +300,69 @@ void RackWindow::Impl::layout()
     }
     listButton->setGeometry(style.gap, 8, 36, 32);
     horizontal->setGeometry(style.gap, bottom() + 8, q->width() - 2 * style.gap, Style::bar);
-    horizontal->setRange(0, std::max(0, int(cabinets.size()) * stride() + style.gap - q->width()));
-    horizontal->setPageStep(q->width());
-    horizontal->setSingleStep(96);
-    for (int i = 0; i < int(cabinets.size()); ++i)
+    const int y = top() + Style::heading;
+    const int height = std::max(1, bottom() - y);
+    const int pitch = Style::deviceHeight + Style::gutter;
+    const int capacity = std::max(1, (height + Style::gutter) / pitch);
+    const auto previous = std::move(groupStarts);
+    groupStarts.clear();
+    columns.clear();
+    for (int group = 0; group < int(cabinets.size()); ++group)
     {
-        const auto &cabinet = cabinets[i];
-        auto &column = columns[cabinet.context];
-        column.heading = {x(i), top(), width, Style::heading};
-        const int y = top() + Style::heading;
-        const auto heightOf = [&](const Device &device, bool io = false) {
-            return deviceHeight(device, int(deviceRows(cabinet.context, device, io).size()), rear);
-        };
-        const int fullIO = heightOf(cabinet.boundary, true);
-        const int ioLimit = std::max(Style::deviceHeight + Style::gutter, (bottom() - y) * 3 / 5);
-        // Avoid clipping the last mounting holes for a scroll of just a few pixels.
-        const int ioHeight = fullIO <= ioLimit + Style::pitch ? fullIO : ioLimit;
-        column.boundary = {x(i), y, width, ioHeight};
-        column.content = {x(i), y + ioHeight, width, std::max(1, bottom() - y - ioHeight)};
-        int bodyLength = 0;
-        for (const auto &device : cabinet.devices)
-            bodyLength += heightOf(device);
-        const Key key{cabinet.context, {}};
-        column.io = scroll({key, 0, 1}, Qt::Vertical, fullIO, ioHeight, Style::pitch * 2);
-        const int dropSpace = rear ? 3 * Style::pitch : 0;
-        column.vertical = scroll({key, 0, 2}, Qt::Vertical, bodyLength + dropSpace, column.content.height(),
-                                 Style::pitch * 3);
-        column.io->setAccessibleName(cabinet.path + " / " + rackText("rack.io", "Rack I/O"));
-        column.vertical->setAccessibleName(cabinet.path);
-        auto bar = [&](C::ScrollBarField *item, QRect rect) {
-            if (item->maximum())
-                place(item, {rect.right() + 1, rect.y(), std::min(style.gap, Style::bar), rect.height()},
-                      q->rect());
-        };
-        bar(column.io, column.boundary);
-        bar(column.vertical, column.content);
-        placeDevice(cabinet, cabinet.boundary, i, -1, column.boundary, y - column.io->value());
-        int next = column.content.y() - column.vertical->value();
+        const auto &cabinet = cabinets[group];
+        groupStarts.push_back(int(columns.size()));
+        const int rows = int(deviceRows(cabinet.context, cabinet.boundary, true).size());
+        for (int first = 0; first < rows; first += capacity)
+        {
+            const int end = std::min(first + capacity, rows);
+            columns.push_back({group, true, first, end, (end - first) * pitch});
+        }
+        columns.push_back({group, false});
         for (int n = 0; n < int(cabinet.devices.size()); ++n)
         {
             const auto &device = cabinet.devices[n];
-            placeDevice(cabinet, device, i, n, column.content, next);
-            next += heightOf(device);
+            const int size = deviceHeight(device, int(deviceRows(cabinet.context, device, false).size()), rear);
+            if (columns.back().length && columns.back().length + size > height + Style::gutter)
+                columns.push_back({group, false, n, n});
+            columns.back().length += size;
+            columns.back().end = n + 1;
         }
-        column.occupied = next;
+    }
+    const int offset = currentIndex < int(previous.size()) && currentIndex < int(groupStarts.size())
+                           ? (groupStarts[currentIndex] - previous[currentIndex]) * stride()
+                           : 0;
+    const int position = horizontal->value() + offset;
+    horizontal->setRange(0, std::max(0, int(columns.size()) * stride() + style.gap - q->width()));
+    horizontal->setValue(position);
+    horizontal->setPageStep(q->width());
+    horizontal->setSingleStep(96);
+    for (int i = 0; i < int(columns.size()); ++i)
+    {
+        auto &column = columns[i];
+        const auto &cabinet = cabinets[column.group];
+        column.heading = {x(i), top(), width, Style::heading};
+        column.content = {x(i), y, width, height};
+        const Key key{cabinet.context, {}};
+        const int part = i - groupStarts[column.group];
+        // Leave a disconnect target reachable even when the rear fills the column.
+        const int extra = rear && column.length >= height ? 3 * Style::pitch : 0;
+        const int length = std::max(0, column.length - Style::gutter + extra);
+        column.vertical = scroll({key, part, column.io ? 1 : 2}, Qt::Vertical, length, height, Style::pitch * 3);
+        auto *bar = column.vertical;
+        bar->setAccessibleName(cabinet.path + " / " + QString::number(part + 1));
+        if (bar->maximum())
+            place(bar, {column.content.right() + 1, y, std::min(style.gap, Style::bar), height}, q->rect());
+        int next = y - bar->value();
+        if (column.io)
+            placeDevice(cabinet, cabinet.boundary, i, -1, column.content, next);
+        else
+            for (int n = column.first; n < column.end; ++n)
+            {
+                const auto &device = cabinet.devices[n];
+                placeDevice(cabinet, device, i, n, column.content, next);
+                next += deviceHeight(device, int(deviceRows(cabinet.context, device, false).size()), rear);
+            }
+        column.occupied = y - bar->value() + column.length;
     }
     if (rear)
     {
@@ -441,7 +462,9 @@ void RackWindow::Impl::placeDevice(const Cabinet &cabinet, const Device &device,
         std::erase_if(input.ports, nonAudio);
         std::erase_if(output.ports, nonAudio);
     }
-    for (int segment = 0; segment < count; ++segment)
+    const auto &column = columns[cabinetIndex];
+    const int end = io ? column.end : count;
+    for (int segment = io ? column.first : 0; segment < end; ++segment)
     {
         const int h = deck && deckPlot(device)               ? 14 * Style::pitch - Style::gutter
                       : mixer                                ? 16 * Style::pitch - Style::gutter
