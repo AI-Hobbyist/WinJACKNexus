@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+    static QJsonObject legacyFixture()
+    {
+        const QString outer = "main/subgraph-1", inner = outer + "/subgraph-1";
+        auto port = [](const QString &context, const QString &type, int number) {
+            return context + "/interface-" + type + "-" + QString::number(number);
+        };
+        auto interfaces = [&](const QString &context, int count) {
+            QJsonArray result;
+            for (const auto &kind : {QStringLiteral("audio"), QStringLiteral("midi")})
+                for (bool input : {true, false})
+                    for (int i = 1; i <= count; ++i)
+                    {
+                        const auto type = kind + (input ? "_in" : "_out");
+                        const auto id = port(context, type, i);
+                        result.append(QJsonObject{{"id", id},
+                                                  {"name", type + " " + QString::number(i)},
+                                                  {"port", id + ":old"},
+                                                  {"externalPort", id + ":ext"},
+                                                  {"type", type},
+                                                  {"kind", kind},
+                                                  {"direction", input ? "output" : "input"},
+                                                  {"x", input ? 0 : 1120},
+                                                  {"y", i * 92}});
+                    }
+            return result;
+        };
+        const auto large = interfaces(outer, 35), small = interfaces(inner, 2);
+        const auto node = [](const QString &name, const QJsonArray &ports) {
+            return QJsonObject{{"id", "subgraph-1"}, {"name", name}, {"interfaces", ports}};
+        };
+        QJsonArray top, child;
+        auto route = [](QJsonArray &list, const QString &source, const QString &target, bool live = true) {
+            list.append(QJsonObject{{"source", source}, {"destination", target}, {"alive", live}});
+        };
+        for (const auto &kind : {QStringLiteral("audio"), QStringLiteral("midi")})
+        {
+            auto from = [&](int n) {
+                return port(outer, kind + "_in", n) + ":old";
+            };
+            auto to = [&](int n) {
+                return port(outer, kind + "_out", n) + ":old";
+            };
+            auto nestedIn = [&](int n) {
+                return port(inner, kind + "_in", n);
+            };
+            auto nestedOut = [&](int n) {
+                return port(inner, kind + "_out", n);
+            };
+            // One edge conflicts at both ends. Reverse input order is intentional.
+            for (int i = 1; i <= 33; ++i)
+                route(top, from(1), to(i));
+            for (int i = 33; i >= 2; --i)
+                route(top, from(i), to(33));
+            for (int i = 1; i <= 2; ++i)
+            {
+                route(top, from(i + 33), nestedIn(i) + ":ext");
+                route(top, nestedOut(i) + ":ext", to(i + 33));
+            }
+            route(child, nestedIn(1) + ":old", nestedOut(1) + ":old");
+            route(child, nestedIn(1) + ":port", nestedOut(1) + ":port");
+            route(child, nestedIn(1) + ":old", nestedOut(2) + ":old");
+            route(child, nestedIn(2) + ":old", nestedOut(2) + ":old");
+            route(child, nestedIn(1) + ":old", "absent-" + kind + ":port-1", false);
+        }
+        return {{"version", 2},
+                {"subgraphs",
+                 QJsonArray{QJsonObject{{"context", "main"}, {"nodes", QJsonArray{node("Bus", large)}}},
+                            QJsonObject{{"context", outer},
+                                        {"title", "Bus"},
+                                        {"interfaces", large},
+                                        {"connections", top},
+                                        {"nodes", QJsonArray{node("Nested", small)}}},
+                            QJsonObject{{"context", inner},
+                                        {"title", "Nested"},
+                                        {"interfaces", small},
+                                        {"connections", child}}}}};
+    }
+
+    void checkConvertedAudioAndMidi()
+    {
+        auto &dsp = graph();
+        constexpr uint32_t frames = 64;
+        expect(dsp.begin(frames), "converted project compiled");
+        for (int i = 1; i <= 35; ++i)
+        {
+            auto *samples = dsp.audio(dsp.slot(boundary(root, "audio_in", i - 1)));
+            expect(samples, "virtual input for migrated audio");
+            samples[0] = float(i) / 1024;
+            samples[i] = float(i) / 128;
+            const uint8_t note[] = {0x90, uint8_t(i), 100};
+            const uint8_t sysex[] = {0xf0, 0x7d, 0, uint8_t(i), 0xf7};
+            const auto input = dsp.slot(boundary(root, "midi_in", i - 1));
+            expect(dsp.appendMidi(input, {7, sizeof(note), note}, frames) &&
+                       dsp.appendMidi(input, {7, sizeof(sysex), sysex}, frames),
+                   "source MIDI and SysEx");
+        }
+        dsp.process(frames, 0);
+        for (int n = 1; n <= 35; ++n)
+        {
+            std::vector<int> sources{n <= 33 ? 1 : 34};
+            if (n == 33)
+                for (int i = 33; i >= 2; --i)
+                    sources.push_back(i);
+            if (n == 35)
+                sources.push_back(35);
+            const auto *samples = dsp.audio(dsp.slot(boundary(root, "audio_out", n - 1)));
+            const auto *messages = dsp.midi(dsp.slot(boundary(root, "midi_out", n - 1)));
+            expect(samples && messages && !messages->dropped, "migrated destination is reachable");
+            if (messages->eventCount != sources.size() * 2)
+                report(QString("Output %1 has %2 events, expected %3")
+                           .arg(n)
+                           .arg(messages->eventCount)
+                           .arg(sources.size() * 2));
+            expect(messages->eventCount == sources.size() * 2, "no additional or missing MIDI events");
+            std::array<float, frames> expected{};
+            size_t cursor{};
+            for (const int source : sources)
+            {
+                expected[0] += float(source) / 1024;
+                expected[source] += float(source) / 128;
+                const auto &a = messages->events[cursor++], &b = messages->events[cursor++];
+                const uint8_t note[] = {0x90, uint8_t(source), 100};
+                const uint8_t sysex[] = {0xf0, 0x7d, 0, uint8_t(source), 0xf7};
+                expect(a.frame == 7 && b.frame == 7 && a.size == sizeof(note) && b.size == sizeof(sysex) &&
+                           std::equal(std::begin(note), std::end(note), a.data) &&
+                           std::equal(std::begin(sysex), std::end(sysex), b.data),
+                       "exact MIDI times, stable tie order and bytes");
+            }
+            expect(std::equal(expected.begin(), expected.end(), samples),
+                   "converted audio matches every frame");
+        }
+    }
+
+    static QByteArray readFile(const QString &path)
+    {
+        QFile file(path);
+        expect(file.open(QIODevice::ReadOnly), "read project");
+        return file.readAll();
+    }
+
+    void openSaved(const QString &path)
+    {
+        auto *action = static_cast<QAction *>(nullptr);
+        for (auto *item : window->findChildren<QAction *>())
+            if (item->data().toString() == "action.openProject")
+                action = item;
+        expect(action, "real project open action");
+        QTimer::singleShot(110, window, [path] {
+            auto *picker = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+            expect(picker && picker->isVisible(), "visible project dialog");
+            auto *name = picker->findChild<QLineEdit *>("fileNameEdit");
+            expect(name, "project picker file name");
+            name->setText(path);
+            static_cast<QDialog *>(picker)->accept();
+        });
+        action->trigger();
+    }
+
+    void migration()
+    {
+        QTemporaryDir area;
+        expect(area.isValid(), "migration test directory");
+        const auto localFile = [&](const QString &name, const QJsonObject &data) {
+            const auto path = area.filePath(name + ".wjnproj");
+            QFile file(path);
+            const auto bytes = QJsonDocument(data).toJson();
+            expect(file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size(),
+                   "write offline fixture");
+            return path;
+        };
+        const auto original = localFile("legacy", legacyFixture());
+        const auto saved = readFile(original);
+        const auto generation = main->rackGeneration();
+        bool found{};
+        QTimer observer;
+        QObject::connect(&observer, &QTimer::timeout, window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog || dialog->objectName() != "patchbay.rackMigration")
+                return;
+            observer.stop();
+            auto *details = dialog->findChild<QPushButton *>("rack.details");
+            if (details)
+            {
+                QTest::mouseClick(details, Qt::LeftButton);
+                found = true;
+            }
+            else
+                report("Migration rejected: " + main->migrationError());
+            capture(dialog, "31-conversion");
+            dialog->reject();
+        });
+        observer.start(160);
+        openSaved(original);
+        settle(360);
+        observer.stop();
+        expect(found && main->rackGeneration() != generation && !main->migrationSource().isEmpty(),
+               "converted project was published and flagged as a copy");
+        root = canvas("main/subgraph-1");
+        voice = canvas("main/subgraph-1/subgraph-1");
+        expect(root && voice, "two restored cabinets");
+        const auto audit = main->migrationReport();
+        const auto nodes = audit.value("nodes").toArray();
+        report(QString("MIGRATED generated=%1 loaded=%2 pending=%3 total rewrites=%4")
+                   .arg(nodes.size())
+                   .arg(host.loadedModuleNodes_.size())
+                   .arg(host.unloadedModuleRecords_.size())
+                   .arg(audit.value("routes").toArray().size()));
+        expect(nodes.size() == 12 && host.loadedModuleNodes_.size() == 12 &&
+                   host.unloadedModuleRecords_.empty(),
+               "two-stage 33-way split and sum plus nested audio and MIDI splitters");
+        expect(audit.value("routes").toArray().size() == 138, "one audit record per modified edge");
+        std::vector<PatchbaySubGraphProject> graphs;
+        for (auto *owner : {main, root, voice})
+        {
+            auto links = owner->savedLogicalConnections();
+            std::set<Id> inputs, outputs;
+            int offline{};
+            for (const auto &edge : links)
+            {
+                expect(inputs.insert(edge.destinationPortId).second &&
+                           outputs.insert(edge.sourcePortId).second,
+                       "both ends have one cable");
+                if (!edge.alive)
+                    ++offline;
+            }
+            report(QString("GRAPH %1 edges=%2 live=%3 offline=%4")
+                       .arg(QString::fromStdString(owner->sceneContext().id))
+                       .arg(links.size())
+                       .arg(owner->logicalConnections().size())
+                       .arg(offline));
+            expect(offline == (owner == voice ? 2 : 0) &&
+                       owner->logicalConnections().size() + offline == links.size(),
+                   "only the two offline destinations are pending");
+            graphs.push_back({owner->sceneContext(), owner->subGraphNodes(), owner->interfaceNodes(), links});
+        }
+        checkConvertedAudioAndMidi();
+        const auto copy = area.filePath("converted.wjnproj");
+        expect(!main->saveProject(original, host.savedModuleRecords_, graphs) && readFile(original) == saved,
+               "source remains byte-identical");
+        expect(main->saveProject(copy, host.savedModuleRecords_, graphs), "save separate copy");
+        const auto json = QJsonDocument::fromJson(readFile(copy)).object();
+        expect(json.value("version").toInt() == 3 && json.value("rackMigration").toObject() == audit &&
+                   json.value("modules").toArray().size() == nodes.size(),
+               "copy records version, audit and every splitter");
+        const auto bad = localFile(
+            "unknown",
+            {{"version", 2},
+             {"connections", QJsonArray{QJsonObject{{"source", "missing:out"}, {"destination", "one:in"}},
+                                        QJsonObject{{"source", "missing:out"}, {"destination", "two:in"}}}}});
+        const auto current = main->rackGeneration();
+        expect(!main->loadProject(bad) && main->rackGeneration() == current &&
+                   !main->migrationError().isEmpty() && main->migrationReport() == audit &&
+                   readFile(original) == saved,
+               "unsafe conversion does not replace current project");
+        report(
+            "PASS saved copy, original bytes, offline links, stable MIDI and exact audio across nested conversion");
+    }

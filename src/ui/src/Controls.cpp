@@ -4,9 +4,11 @@
 #include <WinJACKNexus/UI/ThemeCore.hpp>
 #include <WinJACKNexus/UI/ThemeManager.hpp>
 #include <QAccessible>
+#include <QApplication>
 #include <QPalette>
 #include <QPainter>
 #include <QPainterPath>
+#include <QIconEngine>
 #include <QPushButton>
 #include <QSlider>
 #include <QComboBox>
@@ -22,6 +24,7 @@
 #include <QtMath>
 #include <QLineEdit>
 #include <QLinearGradient>
+#include <QRadialGradient>
 #include <QMainWindow>
 #include <QMouseEvent>
 #include <QResizeEvent>
@@ -239,18 +242,8 @@ QColor themeColor(const QWidget &widget, const char *key, const QColor &fallback
     return color.isValid() ? color : fallback;
 }
 
-QColor themeTokenColor(const QString &scope, const QString &role, const QColor &fallback)
+static QColor parsedThemeColor(const QString &value, const QColor &fallback)
 {
-    const auto *core = ThemeManager::installedThemeCore();
-    if (!core)
-        return fallback;
-    const auto snapshot = core->snapshot();
-    if (!snapshot)
-        return fallback;
-    const auto token = QStringLiteral("--wjn-theme-") + scope + '-' + role;
-    if (!snapshot->hasValue(token))
-        return fallback;
-    const auto value = snapshot->value(token);
     if (value == QStringLiteral("transparent"))
         return QColor(0, 0, 0, 0);
     if (value.startsWith(QStringLiteral("rgb(")) || value.startsWith(QStringLiteral("rgba(")))
@@ -268,6 +261,22 @@ QColor themeTokenColor(const QString &scope, const QString &role, const QColor &
     return parsed.isValid() ? parsed : fallback;
 }
 
+QColor themeTokenColor(const QString &scope, const QString &role, const QColor &fallback)
+{
+    const auto *core = ThemeManager::installedThemeCore();
+    if (!core)
+        return fallback;
+    const auto snapshot = core->snapshot();
+    if (!snapshot)
+        return fallback;
+    const auto token = QStringLiteral("--wjn-theme-") + scope + '-' + role;
+    if (!snapshot->hasValue(token))
+        return fallback;
+    return parsedThemeColor(snapshot->value(token), fallback);
+}
+
+#include "ControlAppearance.inc"
+
 void drawSurface(QPainter &painter, const QRectF &bounds, const QBrush &fill, const QColor &border,
                  qreal radius, qreal borderWidth)
 {
@@ -275,12 +284,19 @@ void drawSurface(QPainter &painter, const QRectF &bounds, const QBrush &fill, co
                                                           : QPen(Qt::NoPen));
     painter.setBrush(fill);
     painter.drawRoundedRect(bounds, radius, radius);
+    if (fill.style() == Qt::SolidPattern && fill.color().alpha() != 0)
+        relief(painter, bounds, radius, bounds.height() > sidebarControlHeight);
 }
 
 void drawText(QPainter &painter, const QRectF &bounds, const QString &value, const QFont &font,
               const QColor &color, Qt::Alignment alignment)
 {
     painter.setFont(font);
+    if (hardware(painter) && material().edge > 0)
+    {
+        painter.setPen(material().ink);
+        painter.drawText(bounds.translated(0, material().edge), alignment, value);
+    }
     painter.setPen(color);
     painter.drawText(bounds, alignment, value);
 }
@@ -331,6 +347,8 @@ void drawMarker(QPainter &painter, const QPointF &center, qreal radius, const QB
                                                           : QPen(Qt::NoPen));
     painter.setBrush(fill);
     painter.drawEllipse(center, radius, radius);
+    if (fill.style() == Qt::SolidPattern && fill.color().alpha() != 0)
+        finishLens(painter, center, radius);
 }
 
 void drawToggle(QPainter &painter, const QRectF &bounds, bool on, const QColor &accent,
@@ -339,10 +357,16 @@ void drawToggle(QPainter &painter, const QRectF &bounds, bool on, const QColor &
     painter.setPen(Qt::NoPen);
     painter.setBrush(on ? accent : offTrack);
     painter.drawRoundedRect(bounds, bounds.height() / 2, bounds.height() / 2);
-    painter.setBrush(Qt::white);
+    const bool physical = hardware(painter);
+    if (physical)
+        buttonFinish(painter, bounds, bounds.height() / 2, on, accent);
+    painter.setBrush(physical ? material().blade : QColor(Qt::white));
     const auto diameter = bounds.height() - 4;
-    painter.drawEllipse(QRectF(on ? bounds.right() - diameter - 2 : bounds.left() + 2,
-                               bounds.top() + 2, diameter, diameter));
+    const QRectF knob(on ? bounds.right() - diameter - 2 : bounds.left() + 2, bounds.top() + 2, diameter,
+                      diameter);
+    painter.drawEllipse(knob);
+    if (physical)
+        finishLens(painter, knob.center(), diameter / 2);
 }
 
 ToggleButton::ToggleButton(QWidget *parent) : QAbstractButton(parent)
@@ -382,6 +406,7 @@ void drawStyledButton(QPainter &painter, const QRectF &bounds, const QString &ca
     painter.setPen(selected ? style.activeBorder : style.inactiveBorder);
     painter.setBrush(selected ? style.activeFill : style.inactiveFill);
     painter.drawRoundedRect(bounds, style.cornerRadius, style.cornerRadius);
+    buttonFinish(painter, bounds, style.cornerRadius, selected, style.activeBorder);
     auto font = painter.font();
     font.setPixelSize(style.fontSize);
     font.setBold(style.bold);
@@ -397,6 +422,7 @@ void drawButton(QPainter &painter, const QRectF &bounds, const QString &caption,
     painter.setPen(QPen(selected ? colors.accent : colors.border, selected ? 1.5 : 1));
     painter.setBrush(selected ? colors.panel.lighter(125) : colors.panel);
     painter.drawRoundedRect(bounds, 6, 6);
+    buttonFinish(painter, bounds, 6, selected, colors.accent);
     auto font = painter.font();
     font.setPixelSize(fontSize);
     painter.setFont(font);
@@ -408,6 +434,8 @@ void drawKnob(QPainter &painter, const QPointF &center, qreal normalized, int ra
               const Palette &colors)
 {
     normalized = qBound<qreal>(0, normalized, 1);
+    if (hardware(painter))
+        return hardwareDial(painter, center, radius, normalized, false, colors);
     painter.setPen(QPen(colors.border, 4));
     painter.setBrush(colors.background.darker(135));
     painter.drawEllipse(center, radius, radius);
@@ -425,6 +453,8 @@ void drawPanKnob(QPainter &painter, const QPointF &center, qreal pan, qreal radi
                  const Palette &colors)
 {
     pan = qBound<qreal>(-1, pan, 1);
+    if (hardware(painter))
+        return hardwareDial(painter, center, radius, (pan + 1) * 0.5, true, colors);
     const QRectF ring(center.x() - radius, center.y() - radius, 2 * radius, 2 * radius);
     const qreal stroke = std::max<qreal>(5, radius * .06);
     painter.setBrush(Qt::NoBrush);
@@ -452,6 +482,7 @@ void drawSlider(QPainter &painter, const QRectF &bounds, qreal normalized, bool 
     painter.setPen(QPen(colors.border, 1));
     painter.setBrush(colors.panel);
     painter.drawRoundedRect(bounds, 4, 4);
+    relief(painter, bounds, 4, true);
     painter.setPen(Qt::NoPen);
     painter.setBrush(colors.accent);
     if (vertical)
@@ -460,7 +491,11 @@ void drawSlider(QPainter &painter, const QRectF &bounds, qreal normalized, bool 
         painter.drawRoundedRect(
             QRectF(bounds.left() + 2, y, bounds.width() - 4, bounds.bottom() - y - 2), 3, 3);
         painter.setBrush(colors.text);
-        painter.drawRoundedRect(QRectF(bounds.left() - 3, y - 3, bounds.width() + 6, 6), 3, 3);
+        const QRectF thumb(bounds.left() - 3, y - 3, bounds.width() + 6, 6);
+        if (hardware(painter))
+            hardwareFader(painter, thumb, 3, colors.text, true);
+        else
+            painter.drawRoundedRect(thumb, 3, 3);
     }
     else
     {
@@ -469,8 +504,101 @@ void drawSlider(QPainter &painter, const QRectF &bounds, qreal normalized, bool 
             QRectF(bounds.left() + 2, bounds.top() + 2, x - bounds.left() - 2, bounds.height() - 4),
             3, 3);
         painter.setBrush(colors.text);
-        painter.drawRoundedRect(QRectF(x - 3, bounds.top() - 3, 6, bounds.height() + 6), 3, 3);
+        const QRectF thumb(x - 3, bounds.top() - 3, 6, bounds.height() + 6);
+        if (hardware(painter))
+            hardwareFader(painter, thumb, 3, colors.text, false);
+        else
+            painter.drawRoundedRect(thumb, 3, 3);
     }
+}
+
+namespace
+{
+class PowerIcon final : public QIconEngine
+{
+  public:
+    explicit PowerIcon(const QColor &color) : color_(color) {}
+    QIconEngine *clone() const override
+    {
+        return new PowerIcon(color_);
+    }
+    void paint(QPainter *painter, const QRect &bounds, QIcon::Mode, QIcon::State) override
+    {
+        draw(*painter, bounds, color_);
+    }
+    static void draw(QPainter &painter, const QRectF &bounds, const QColor &color)
+    {
+        painter.save();
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.translate(bounds.topLeft());
+        painter.scale(bounds.width() / 24, bounds.height() / 24);
+        painter.setPen(QPen(color, 2.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawArc(QRectF(3, 4, 18, 18), 125 * 16, 290 * 16);
+        painter.drawLine(QPointF(12, 1.8), QPointF(12, 12.5));
+        painter.restore();
+    }
+
+  private:
+    QColor color_;
+};
+}
+
+void drawPowerButton(QPainter &painter, const QRectF &bounds, bool on, const PowerButtonStyle &style)
+{
+    const qreal side = std::min(bounds.width(), bounds.height());
+    if (side <= 0)
+        return;
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.translate(bounds.center());
+    painter.scale(side / 30, side / 30);
+    Palette colors;
+    colors.panel = style.surface;
+    colors.border = style.border;
+    colors.accent = style.active;
+    drawButton(painter, {-14, -14, 28, 28}, {}, on, colors);
+    PowerIcon::draw(painter, {-8, -8, 16, 16}, on ? style.active : style.inactive);
+    painter.restore();
+}
+
+PowerButton::PowerButton(const PowerButtonStyle &style, QWidget *parent) : IconActionButton(parent)
+{
+    setCheckable(true);
+    setFocusPolicy(Qt::StrongFocus);
+    setToolButtonStyle(Qt::ToolButtonIconOnly);
+    setIconSize(QSize(18, 18));
+    setPowerStyle(style);
+}
+
+void PowerButton::setPowerStyle(const PowerButtonStyle &style)
+{
+    setProperty("accentColor", style.active);
+    setProperty("surfaceColor", style.surface);
+    setProperty("borderColor", style.border);
+    setProperty("textColor", style.text);
+    onIcon_ = QIcon(new PowerIcon(style.active));
+    offIcon_ = QIcon(new PowerIcon(style.inactive));
+    syncIcon();
+}
+
+void PowerButton::syncIcon()
+{
+    const auto &current = isChecked() ? onIcon_ : offIcon_;
+    if (icon().cacheKey() != current.cacheKey())
+        setIcon(current);
+}
+
+void PowerButton::checkStateSet()
+{
+    IconActionButton::checkStateSet();
+    syncIcon();
+}
+
+void PowerButton::nextCheckState()
+{
+    IconActionButton::nextCheckState();
+    syncIcon();
 }
 
 void drawFader(QPainter &painter, const QRectF &track, qreal normalizedFromTop,
@@ -489,6 +617,12 @@ void drawFader(QPainter &painter, const QRectF &track, qreal normalizedFromTop,
     painter.drawLine(track.center().x(), track.top(), track.center().x(), track.bottom());
     painter.setPen(QPen(style.accent, 2, Qt::SolidLine, Qt::RoundCap));
     painter.drawLine(track.center().x(), track.bottom(), track.center().x(), thumbY);
+    if (hardware(painter))
+    {
+        hardwareFader(painter, thumb, style.cornerRadius, style.accent, true);
+        painter.restore();
+        return;
+    }
     painter.setPen(QPen(style.accent.lighter(135), 1));
     painter.setBrush(gradient);
     painter.drawRoundedRect(thumb, style.cornerRadius, style.cornerRadius);
@@ -505,6 +639,7 @@ void drawChart(QPainter &painter, const QRectF &bounds, int columns, int rows,
     painter.setPen(QPen(colors.border, 1));
     painter.setBrush(colors.background);
     painter.drawRoundedRect(bounds, 5, 5);
+    drawDisplayFinish(painter, bounds, 5);
     painter.save();
     painter.setClipRect(bounds.adjusted(1, 1, -1, -1));
     painter.setPen(QPen(colors.border.darker(125), 1));
@@ -529,6 +664,7 @@ void drawChartGrid(QPainter &painter, const QRectF &bounds, const ChartGridStyle
     painter.setClipRect(bounds);
     if (style.background.isValid())
         painter.fillRect(bounds, style.background);
+    drawDisplayFinish(painter, bounds);
     painter.setPen(QPen(style.grid, style.lineWidth, style.penStyle));
     painter.setBrush(Qt::NoBrush);
     const auto vertical = [&](qreal fraction) {
@@ -572,6 +708,7 @@ void drawDropdown(QPainter &painter, const QRectF &bounds, const QString &captio
     painter.setPen(QPen(colors.border, 1));
     painter.setBrush(colors.panel);
     painter.drawRoundedRect(bounds, 5, 5);
+    relief(painter, bounds, 5, true);
     auto font = painter.font();
     font.setPixelSize(fontSize);
     painter.setFont(font);
@@ -742,28 +879,33 @@ void drawMeter(QPainter &painter, const QRectF &bounds, double levelDb,
         std::clamp(style.fillOriginDb.value_or(style.minimumDb), style.minimumDb, style.maximumDb);
     const double activeLower = std::min(origin, levelDb);
     const double activeUpper = std::max(origin, levelDb);
-    double lower = style.minimumDb;
-    for (const auto &zone : style.zones)
+    if (PaintAppearance::meterDisplayFor(painter) == MeterDisplay::segmented)
+        segmentedMeter(painter, track, style, activeLower, activeUpper);
+    else
     {
-        const double upper = std::clamp(zone.upperDb, lower, style.maximumDb);
-        const double zoneActiveLower = std::clamp(activeLower, lower, upper);
-        const double zoneActiveUpper = std::clamp(activeUpper, lower, upper);
-        const auto zoneRect = style.vertical
-                                  ? QRectF(track.left(), coordinate(upper), track.width(),
-                                           coordinate(lower) - coordinate(upper))
-                                  : QRectF(coordinate(lower), track.top(),
-                                           coordinate(upper) - coordinate(lower), track.height());
-        painter.fillRect(zoneRect, zone.inactive);
-        const auto activeRect =
-            style.vertical
-                ? QRectF(track.left(), coordinate(zoneActiveUpper), track.width(),
-                         coordinate(zoneActiveLower) - coordinate(zoneActiveUpper))
-                : QRectF(coordinate(zoneActiveLower), track.top(),
-                         coordinate(zoneActiveUpper) - coordinate(zoneActiveLower), track.height());
-        painter.fillRect(activeRect, zone.active);
-        lower = upper;
-        if (lower >= style.maximumDb)
-            break;
+        double lower = style.minimumDb;
+        for (const auto &zone : style.zones)
+        {
+            const double upper = std::clamp(zone.upperDb, lower, style.maximumDb);
+            const double zoneActiveLower = std::clamp(activeLower, lower, upper);
+            const double zoneActiveUpper = std::clamp(activeUpper, lower, upper);
+            const auto zoneRect = style.vertical
+                                      ? QRectF(track.left(), coordinate(upper), track.width(),
+                                               coordinate(lower) - coordinate(upper))
+                                      : QRectF(coordinate(lower), track.top(),
+                                               coordinate(upper) - coordinate(lower), track.height());
+            painter.fillRect(zoneRect, zone.inactive);
+            const auto activeRect =
+                style.vertical
+                    ? QRectF(track.left(), coordinate(zoneActiveUpper), track.width(),
+                             coordinate(zoneActiveLower) - coordinate(zoneActiveUpper))
+                    : QRectF(coordinate(zoneActiveLower), track.top(),
+                             coordinate(zoneActiveUpper) - coordinate(zoneActiveLower), track.height());
+            painter.fillRect(activeRect, zone.active);
+            lower = upper;
+            if (lower >= style.maximumDb)
+                break;
+        }
     }
     if (style.vertical && style.showTickGrid)
     {
@@ -833,6 +975,15 @@ void drawCurvePath(QPainter &painter, const QPainterPath &strokePath, const Curv
     if (style.showStroke)
     {
         painter.setBrush(Qt::NoBrush);
+        if (hardware(painter) && material().glow > 0)
+        {
+            painter.save();
+            painter.setOpacity(painter.opacity() * material().glow);
+            painter.setPen(QPen(style.stroke, style.width + material().edge * 2, style.penStyle, Qt::RoundCap,
+                                Qt::RoundJoin));
+            painter.drawPath(strokePath);
+            painter.restore();
+        }
         painter.setPen(
             QPen(style.stroke, style.width, style.penStyle, Qt::RoundCap, Qt::RoundJoin));
         painter.drawPath(strokePath);
@@ -871,6 +1022,7 @@ void drawCardLabel(QPainter &painter, const QRectF &bounds, const QString &title
     painter.setPen(QPen(colors.border, 1));
     painter.setBrush(colors.panel);
     painter.drawRoundedRect(bounds, 7, 7);
+    relief(painter, bounds, 7);
     const QRectF icon(bounds.left() + 8, bounds.top() + 6, bounds.height() - 12,
                       bounds.height() - 12);
     painter.setPen(Qt::NoPen);
@@ -915,6 +1067,11 @@ class TreeRowDelegate final : public QStyledItemDelegate
 {
   public:
     using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        QStyledItemDelegate::paint(painter, option, index);
+        relief(*painter, option.rect, 0, option.state.testFlag(QStyle::State_Selected));
+    }
     QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
         auto size = QStyledItemDelegate::sizeHint(option, index);
@@ -1117,6 +1274,14 @@ void ActionButton::paintEvent(QPaintEvent *)
         painter.setOpacity(0.45);
     const auto buttonRect = QRectF(rect()).adjusted(1, 1, -1, -1);
     const bool hasIcon = !icon().isNull();
+    if (isFlat() && !hasIcon)
+    {
+        auto caption = font();
+        caption.setUnderline(hasFocus() || underMouse());
+        const auto ink = isDown() || isChecked() || underMouse() ? colors.accent : colors.text;
+        drawElidedText(painter, buttonRect, text(), caption, ink, Qt::AlignCenter);
+        return;
+    }
     drawButton(painter, buttonRect, hasIcon ? QString() : text(),
                isDown() || isChecked() || underMouse(), colors,
                std::max(11, font().pixelSize() > 0 ? font().pixelSize() : 14));
@@ -1192,6 +1357,7 @@ void ZoomControl::paintEvent(QPaintEvent *)
         const QPointF center(x - 2.0, height() / 2.0 - 3.0);
         painter.setBrush(Qt::NoBrush);
         painter.drawEllipse(center, 6.0, 6.0);
+    finishLens(painter, center, 6.0);
         painter.drawLine(center + QPointF(4.5, 4.5), center + QPointF(10.0, 10.0));
         const QPointF sign = center + QPointF(10.0, 10.0);
         painter.setPen(Qt::NoPen);
@@ -1534,6 +1700,7 @@ class FieldItemDelegate final : public QStyledItemDelegate
             fill.setAlpha(95);
         painter->save();
         painter->fillRect(option.rect, fill);
+        relief(*painter, option.rect, 0, selected);
         painter->setPen(colors.border);
         painter->drawLine(option.rect.bottomLeft(), option.rect.bottomRight());
         const auto value = index.data(Qt::DisplayRole).toString();
@@ -1630,6 +1797,7 @@ class FieldSplitHandle final : public QSplitterHandle
         QPainter painter(this);
         const auto colors = parentWidget() ? inheritedPalette(*parentWidget()) : Palette{};
         painter.fillRect(rect(), colors.background);
+        relief(painter, rect(), 0);
         const auto center = QRectF(rect()).center();
         for (int index = -1; index <= 1; ++index)
             drawMarker(painter,
@@ -1723,6 +1891,7 @@ class FieldDockGrip final : public QWidget
         QPainter painter(this);
         const auto colors = inheritedPalette(*this);
         painter.fillRect(rect(), colors.background);
+        relief(painter, rect(), 0);
         painter.setPen(colors.border);
         const qreal center = width() / 2.0;
         painter.drawLine(QPointF(center, 0), QPointF(center, height()));
@@ -1856,7 +2025,8 @@ void GroupPanel::paintEvent(QPaintEvent *)
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     const auto colors = inheritedPalette(*this);
-    drawSurface(painter, QRectF(rect()).adjusted(1, 8, -1, -1), colors.panel, colors.border, 6);
+    const bool inset = property("wjn.insetGroupTitle").toBool();
+    drawSurface(painter, QRectF(rect()).adjusted(1, inset ? 1 : 8, -1, -1), colors.panel, colors.border, 6);
     if (title().isEmpty())
     {
         return;
@@ -1867,7 +2037,8 @@ void GroupPanel::paintEvent(QPaintEvent *)
     const QRectF titleBounds(
         10, 0, std::min(std::max(0, width() - 20), titleMetrics.horizontalAdvance(title()) + 8),
         22);
-    painter.fillRect(titleBounds.adjusted(0, 1, 0, -1), colors.background);
+    if (!inset)
+        painter.fillRect(titleBounds.adjusted(0, 1, 0, -1), colors.background);
     drawText(painter, titleBounds, title(), titleFont, colors.text,
              Qt::AlignLeft | Qt::AlignVCenter);
 }

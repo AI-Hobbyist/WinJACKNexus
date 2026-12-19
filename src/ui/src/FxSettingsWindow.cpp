@@ -427,6 +427,12 @@ class FxSettingsWindow::Impl
                               : cssColor(entry[1], entry[2]));
         }
         owner.setStyleSheet(style);
+        if (master && modulePower)
+        {
+            const auto colors = powerStyle();
+            master->setPowerStyle(colors);
+            modulePower->setPowerStyle(colors);
+        }
         if (list)
             list->setProperty("selSourceKind", sourceKind);
         if (chainContent)
@@ -436,6 +442,20 @@ class FxSettingsWindow::Impl
         if (list)
             list->viewport()->update();
         owner.update();
+    }
+
+    Controls::PowerButtonStyle powerStyle() const
+    {
+        const auto &palette = owner.palette();
+        const auto sourceKind = owner.property("selSourceKind").toString();
+        const auto accent = sourceKind.isEmpty() ? palette.highlight().color() : selThemeAccent(sourceKind);
+        const auto color = [](const char *name, const QColor &fallback) {
+            return Controls::themeTokenColor("sel-fx", name, fallback);
+        };
+        return {color("control-button-surface-normal", palette.button().color()),
+                color("control-button-border-normal", palette.mid().color()), color("accent-primary", accent),
+                color("control-fx-chain-card-text-disabled", palette.buttonText().color()),
+                color("control-button-text-normal", palette.buttonText().color())};
     }
 
     explicit Impl(FxSettingsWindow &window, const QString &source,
@@ -473,7 +493,9 @@ class FxSettingsWindow::Impl
         leftLayout->addWidget(title);
         QFont bold = title->font();
         bold.setPixelSize(19);
-        master = new Controls::ToggleButton(leftControls);
+        master = new Controls::PowerButton(powerStyle(), leftControls);
+        master->setFixedSize(34, 34);
+        bindLocalizedText(master, "accessibleName", "fxhost", "control.chainPower", "Enable FX chain");
         master->setObjectName(QStringLiteral("fxChainToggle"));
         master->setChecked(false);
         bindLocalizedText(master, "toolTip", "fxhost", "control.chainPower", "Enable FX chain");
@@ -561,10 +583,11 @@ class FxSettingsWindow::Impl
         auto *moduleLayout = new QVBoxLayout(modulePanel);
         moduleLayout->setContentsMargins(12, 10, 12, 10);
         auto *moduleHeader = new QHBoxLayout;
-        modulePower = button(QStringLiteral("⏻"), modulePanel);
+        modulePower = new Controls::PowerButton(powerStyle(), modulePanel);
         modulePower->setObjectName(QStringLiteral("fxModulePower"));
-        modulePower->setCheckable(true);
-        modulePower->setFixedWidth(40);
+        modulePower->setFixedSize(34, 34);
+        bindLocalizedText(modulePower, "toolTip", "fxhost", "control.modulePower", "Enable effect");
+        bindLocalizedText(modulePower, "accessibleName", "fxhost", "control.modulePower", "Enable effect");
         moduleHeader->addWidget(modulePower);
         moduleName =
             new Controls::TextLabel(fxText("section.module", "Module settings"), modulePanel);
@@ -763,7 +786,7 @@ class FxSettingsWindow::Impl
             refreshFlow();
             publish();
         });
-        QObject::connect(modulePower, &QPushButton::toggled, &owner, [this](bool enabled) {
+        QObject::connect(modulePower, &QAbstractButton::toggled, &owner, [this](bool enabled) {
             if (!master->isChecked())
                 return;
             if (auto *effect = selected())
@@ -1728,8 +1751,8 @@ class FxSettingsWindow::Impl
     QComboBox *modulePreset{};
     QComboBox *presets{};
     QString selectedPresetPath;
-    Controls::ToggleButton *master{};
-    QPushButton *modulePower{};
+    Controls::PowerButton *master{};
+    Controls::PowerButton *modulePower{};
     std::function<void(bool)> chainEnabledHandler;
     std::function<bool(const std::vector<Common::MixerEffectState> &, bool)> chainCommit;
     std::function<float(bool)> meterRead;

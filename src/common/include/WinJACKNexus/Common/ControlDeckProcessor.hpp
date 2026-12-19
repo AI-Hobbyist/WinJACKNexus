@@ -111,6 +111,9 @@ class Midi
     std::array<bool, 16> sustain_{};
     bool releasing_{};
 
+  public:
+    // For routers that merge multiple sources, track only events actually delivered.
+    // A failed release leaves the unacknowledged notes available to the next block.
     void track(std::span<const std::uint8_t> bytes) noexcept
     {
         if (bytes.size() < 3 || bytes[1] >= 128 || bytes[2] >= 128)

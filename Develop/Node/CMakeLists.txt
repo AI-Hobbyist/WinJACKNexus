@@ -62,3 +62,5 @@ add_dependencies(wjn_subgraph_tests wjn_subgraph_jack_fixture ${wjn_v4_fixture_t
 # S6 discovers the actual VST fixtures through the Host scanner-entry call site.
 add_dependencies(wjn_subgraph_tests mod_vst_host vst_process64
     wjn_vst2_block_fixture64 wjn_vst3_block_fixture64)
+
+include(RackTests.cmake)

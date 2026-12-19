@@ -1,5 +1,16 @@
 # Agent 交接手册
 
+## 2026-12-19 · 虚拟机架 Phase 2
+
+- **COMPLETED**　P2.1–P2.7 功能、定向验证、用户与开发文档及 Windows Release 增量包已完成。用户已验收 Phase 1，原型保留在 Penpot「新建文件 3」Page 1，修订 72。分项结果、例外及日志索引见[开发计划第 12 节](WJN_RACK_VIEW_DEVELOPMENT_PLAN.md#12-phase-2-交付核对)。
+- **范围**　`src/patchbay/mod` 的机架、子图导航、接线和工程迁移，`src/signal_splitter` 和 `src/common` 的音频与 MIDI 分线器及静音，`src/native_fx`、`src/vst`、`tools/vst_process`、`src/classic_mixer` 的参数及控制，`src/app`、`src/ui`、`src/control_deck`、`src/meter` 的公共控件与设置。另有构建清单、`locate/`、两套主题模板、`sfx/`、`Develop/` 下的定向用例与 API、仓库约束和交付文档。实际清单使用 `git diff --name-only 324708d..HEAD` 核对。
+- **PASS**　现有 build 下的 Release 运行目标和定向测试程序编译成功，VST2 保持 ON。实窗使用 Windows 平台和系统字体。旧工程信号转换、四语、机柜与节点图、面板和参数、主题、音效、CSV、独立工程均有定向记录。最终日志为 `build/rack-release-runtime.log`、`build/rack-final-signal.log`、`build/rack-release-navigation-ui.log` 和 `build/rack-release-overlay.log`。三柜实窗在 `build/rack-images-final-appearance/`，主题实窗留在 `tests/preview/rack/`。
+- **增量包**　`build/WinJACKNexus-Rack-Phase2-Release-Overlay.zip`，11,449,333 字节，SHA-256 `ddd56cdc343064446624872d2c524ac12686869874799cb09f3ac41eb0c97979`。同名 `.manifest.json` 区分 129 个替换项和 13 个新增项，附 `.zip.sha256`。ZIP 目录、CRC、逐文件摘要和内部导入符号通过。8 个个人主题只在本机副本中补充 Token，不纳入源码提交。未写入 `D:\Program Files\WinJACKNexus`，未停止应用或音频进程。
+- **验证边界**　MANUAL/PENDING 为跨应用前台切换和跨物理屏幕的 DPI 迁移。接线盘在机架上方且正确聚焦子图，桌面前台仍属其他进程。第三方 VST 只使用开发插件验证协议。在线 JACK、外部连线冲突、现场 xrun 和录放为 SKIPPED（项目限制）。生命周期、压力和长稳均 SKIPPED（Prohibited by user policy）。禁止 offscreen。安装、主观听音和主题外观人工验收已跳过（用户指令），未验证生产运行效果。
+- **后续约束**　多窗 CPU 占用、Node 和 Native Fx 翻译声明的 C4273 警告见[独立可优化项](Docs/Rack-Optimization-Notes.md)。两项均未授权。功能实施期间禁止无关优化，计划完成后仍须用户明确指定事项和范围才可处理。
+- **Git**　分支 `broadcast-system`。交接记录写入时，远端为 `324708d`，本地 34 个开发检查点至 `4a6281d`，尚未分批推送。将本记录与全部检查点合为其上的一个提交，保持文件树一致，普通快进推送后用 `git ls-remote` 核对。最终提交号见本节所在提交及交付回复。原有未跟踪的 `.claude/`、`.omc/`、两张原型图、提示文档、`midi_tools_node_ref/` 和两项 Furina 主题素材原样保留。交付压缩包、日志和截图留在本机。
+- **下一步**　无待实现的计划内功能。部署前按[操作与回退指南](WJN_RACK_VIEW_GUIDE.md)备份旧文件和原工程，正常退出后按相对路径覆盖，迁移工程另存副本。后续节点接入参照[前面板适配开发](Develop/Node/Rack-Front-Panel.md)。
+
 ## 2026-12-19 · 虚拟机架 Phase 1 静态原型
 
 - **COMPLETED**　Penpot「新建文件 3」的 Page 1 已保存版本「WJN · Phase 1 静态原型 · EXT 成组直连」（保存时修订 72）。12 张静态画板覆盖 P1.1–P1.6。先查看 02 三柜背板、03 同级柜和 06 拖动分镜。07、12 说明密集端口的对应关系。用户自行打开 Penpot。

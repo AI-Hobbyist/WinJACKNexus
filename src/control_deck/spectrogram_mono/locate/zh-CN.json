@@ -5,7 +5,7 @@
   "language": "zh-CN",
   "domains": {
     "signalSwitch.spectrogram-mono": {
-      "name": "声谱图 mono",
+      "name": "声谱图 单声道",
       "analysisCombined": "综合模式",
       "analysisSeparate": "分声道模式",
       "analysisLinear": "线性频率",

@@ -5,6 +5,7 @@
 #include <WinJACKNexus/Common/MixerPolarAnalysis.hpp>
 #include <WinJACKNexus/Common/Export.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -22,6 +23,12 @@ struct MixerLevelSnapshot final
     float postPeak{};
     std::array<float, 8> channelInputPeaks{};
     std::array<float, 8> channelPostPeaks{};
+
+    // Reduce the linear peaks before conversion to dB and meter ballistics.
+    static float combinedPeak(std::span<const float> channelPeaks) noexcept
+    {
+        return channelPeaks.empty() ? 0.0F : *std::max_element(channelPeaks.begin(), channelPeaks.end());
+    }
 };
 
 // Owns every audio buffer and routing matrix. configure() runs on the control

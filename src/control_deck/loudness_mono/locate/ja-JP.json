@@ -5,7 +5,7 @@
   "language": "ja-JP",
   "domains": {
     "signalSwitch.loudness-mono": {
-      "name": "ラウドネスメーター mono",
+      "name": "ラウドネスメーター モノラル",
       "analysisCombined": "総合表示",
       "analysisSeparate": "チャンネル別",
       "analysisLinear": "線形周波数",

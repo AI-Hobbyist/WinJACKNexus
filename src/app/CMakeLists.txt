@@ -48,6 +48,9 @@ add_custom_command(TARGET WinJACKNexus POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E make_directory
         "$<TARGET_FILE_DIR:WinJACKNexus>/themes"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory
+        "${PROJECT_SOURCE_DIR}/sfx"
+        "$<TARGET_FILE_DIR:WinJACKNexus>/sfx"
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory
         "${PROJECT_SOURCE_DIR}/locate"
         "$<TARGET_FILE_DIR:WinJACKNexus>/locate"
     COMMAND "${CMAKE_COMMAND}" -E make_directory

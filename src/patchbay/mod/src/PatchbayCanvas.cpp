@@ -18,6 +18,9 @@
 #endif
 #include <mod_patchbay/PatchbayCanvas.hpp>
 #include <mod_patchbay/ProjectStateCodec.hpp>
+#include <mod_patchbay/RackArchive.hpp>
+#include <mod_patchbay/RackText.hpp>
+#include <mod_patchbay/RackMigration.hpp>
 #include "Service.hpp"
 #include <mod_patchbay/LocalizedDialogs.hpp>
 
@@ -55,6 +58,7 @@
 #include <QSettings>
 #include <QSaveFile>
 #include <QSignalBlocker>
+#include <QScopedValueRollback>
 #include <QTimer>
 #include <QPainter>
 #include <QPainterPath>
@@ -364,6 +368,44 @@ Direction directionFromName(const QString &name)
     return name == QStringLiteral("input")    ? Direction::input
            : name == QStringLiteral("output") ? Direction::output
                                               : Direction::unknown;
+}
+
+QJsonArray savePorts(const std::vector<PortInfo> &records)
+{
+    QJsonArray ports;
+    for (const auto &port : records)
+    {
+        ports.append(QJsonObject{{QStringLiteral("id"), QString::fromStdString(port.id)},
+                                 {QStringLiteral("client"), QString::fromStdString(port.clientId)},
+                                 {QStringLiteral("name"), QString::fromStdString(port.name)},
+                                 {QStringLiteral("alias"), QString::fromStdString(port.alias)},
+                                 {QStringLiteral("kind"), portKindName(port.kind)},
+                                 {QStringLiteral("direction"), directionName(port.direction)},
+                                 {QStringLiteral("ordinal"), static_cast<int>(port.ordinal)},
+                                 {QStringLiteral("alive"), port.alive}});
+    }
+    return ports;
+}
+
+bool readPorts(const QJsonArray &records, std::vector<PortInfo> &ports)
+{
+    for (const auto &value : records)
+    {
+        const auto item = value.toObject();
+        PortInfo port;
+        port.id = item.value(QStringLiteral("id")).toString().toStdString();
+        port.clientId = item.value(QStringLiteral("client")).toString().toStdString();
+        port.name = item.value(QStringLiteral("name")).toString().toStdString();
+        if (port.id.empty() || port.clientId.empty() || port.name.empty())
+            return false;
+        port.alias = item.value(QStringLiteral("alias")).toString().toStdString();
+        port.kind = portKindFromName(item.value(QStringLiteral("kind")).toString());
+        port.direction = directionFromName(item.value(QStringLiteral("direction")).toString());
+        port.ordinal = static_cast<std::uint32_t>(item.value(QStringLiteral("ordinal")).toInt());
+        port.alive = item.value(QStringLiteral("alive")).toBool(true);
+        ports.push_back(std::move(port));
+    }
+    return true;
 }
 
 bool clientCanSplit(const Snapshot &snapshot, const std::string &clientId)
@@ -794,7 +836,10 @@ QString modulePathFromStorage(const QString &storedModulePath)
         QDir(QCoreApplication::applicationDirPath()).absoluteFilePath(normalizedPath));
 }
 
+#include "ProjectNodes.inc"
 }
+
+#include "RackArchive.inc"
 
 PatchbayCanvas::PatchbayCanvas(QWidget *parent) : PatchbayCanvas(PatchbaySceneContext{}, parent) {}
 
@@ -954,7 +999,7 @@ const PatchbaySceneContext &PatchbayCanvas::sceneContext() const noexcept
     return sceneContext_;
 }
 
-std::string PatchbayCanvas::addSubGraph(const QString &name, const QPointF &position)
+std::string PatchbayCanvas::nextSubGraphId() const
 {
     std::string id;
     for (std::size_t index = 1;; ++index)
@@ -964,6 +1009,12 @@ std::string PatchbayCanvas::addSubGraph(const QString &name, const QPointF &posi
                          [&id](const auto &node) { return node.id == id; }))
             break;
     }
+    return id;
+}
+
+std::string PatchbayCanvas::addSubGraph(const QString &name, const QPointF &position)
+{
+    const auto id = nextSubGraphId();
 
     const auto requestedName = name.trimmed();
     QString displayName = requestedName;
@@ -972,8 +1023,8 @@ std::string PatchbayCanvas::addSubGraph(const QString &name, const QPointF &posi
         for (std::size_t suffix = 1;; ++suffix)
         {
             const auto candidate = suffix == 1
-                                       ? canvasText("graph.defaultName", "Subgraph")
-                                       : canvasText("graph.numberedName", "Subgraph {number}",
+                                       ? canvasText("graph.defaultName", "Rack")
+                                               : canvasText("graph.numberedName", "Rack {number}",
                                                     {{"number", QString::number(suffix)}});
             if (std::none_of(subGraphNodes_.cbegin(), subGraphNodes_.cend(),
                              [&candidate](const auto &node) { return node.name == candidate; }))
@@ -1064,6 +1115,35 @@ std::vector<ConnectionInfo> PatchbayCanvas::savedLogicalConnections() const
     return result;
 }
 
+std::vector<ConnectionInfo> PatchbayCanvas::projectConnections() const
+{
+    if (sceneContext_.isSubGraph)
+        return savedLogicalConnections();
+    auto result = snapshot_.connections;
+    for (const auto &pending : savedJackConnections_)
+        if (std::none_of(result.begin(), result.end(), [&](const auto &entry) {
+                return entry.sourcePortId == pending.sourcePortId &&
+                       entry.destinationPortId == pending.destinationPortId;
+            }))
+            result.push_back(pending);
+    return result;
+}
+
+void PatchbayCanvas::forgetRemovedPorts(const std::unordered_set<std::string> &ports)
+{
+    if (ports.empty())
+        return;
+    const auto removed = [&](const ConnectionInfo &edge) {
+        return ports.contains(edge.sourcePortId) || ports.contains(edge.destinationPortId);
+    };
+    std::erase_if(logicalConnections_, removed);
+    std::erase_if(pendingLogicalConnections_, removed);
+    std::erase_if(savedJackConnections_, removed);
+    std::erase_if(snapshot_.connections, removed);
+    std::erase_if(snapshot_.ports, [&](const auto &port) { return ports.contains(port.id); });
+    invalidateRack();
+}
+
 void PatchbayCanvas::restoreSubGraphNodes(std::vector<PatchbaySubGraphInfo> nodes)
 {
     subGraphNodes_ = std::move(nodes);
@@ -1098,6 +1178,7 @@ bool PatchbayCanvas::restoreLogicalConnections(std::vector<ConnectionInfo> conne
     pendingLogicalConnections_ = std::move(connections);
     logicalConnectionRestoreRetries_ = 0;
     retryPendingLogicalConnections();
+    invalidateRack();
     setSnapshot(snapshot_);
     return true;
 }
@@ -1187,6 +1268,8 @@ bool PatchbayCanvas::saveProject(const QString &filePath,
                                  const std::vector<PatchbayProjectModule> &modules,
                                  const std::vector<PatchbaySubGraphProject> &subGraphs) const
 {
+    if (!migrationSource_.isEmpty() && QFileInfo(filePath) == QFileInfo(migrationSource_))
+        return false;
     const auto settings = patchbaySettings();
     QJsonArray clients;
     for (const auto &client : snapshot_.clients)
@@ -1203,21 +1286,10 @@ bool PatchbayCanvas::saveProject(const QString &filePath,
                         {QStringLiteral("alive"), client.alive}});
     }
 
-    QJsonArray ports;
-    for (const auto &port : snapshot_.ports)
-    {
-        ports.append(QJsonObject{{QStringLiteral("id"), QString::fromStdString(port.id)},
-                                 {QStringLiteral("client"), QString::fromStdString(port.clientId)},
-                                 {QStringLiteral("name"), QString::fromStdString(port.name)},
-                                 {QStringLiteral("alias"), QString::fromStdString(port.alias)},
-                                 {QStringLiteral("kind"), portKindName(port.kind)},
-                                 {QStringLiteral("direction"), directionName(port.direction)},
-                                 {QStringLiteral("ordinal"), static_cast<int>(port.ordinal)},
-                                 {QStringLiteral("alive"), port.alive}});
-    }
+    const auto ports = savePorts(snapshot_.ports);
 
     QJsonArray connections;
-    for (const auto &connection : snapshot_.connections)
+    for (const auto &connection : projectConnections())
     {
         connections.append(QJsonObject{
             {QStringLiteral("source"), QString::fromStdString(connection.sourcePortId)},
@@ -1246,114 +1318,23 @@ bool PatchbayCanvas::saveProject(const QString &filePath,
         }
     }
 
-    QJsonArray moduleRecords;
-    QJsonArray vstRecords;
-    for (const auto &module : modules)
-    {
-        QJsonValue settings = QJsonObject{};
-        if (!module.settingsJson.empty())
-        {
-            QJsonParseError error;
-            const auto document =
-                QJsonDocument::fromJson(QByteArray::fromStdString(module.settingsJson), &error);
-            if (error.error != QJsonParseError::NoError || !document.isObject())
-                return false;
-            settings = document.object();
-        }
-        const QJsonObject moduleRecord{
-            {QStringLiteral("path"), modulePathForStorage(module.modulePath)},
-            {QStringLiteral("index"), static_cast<int>(module.index)},
-            {QStringLiteral("client"), QString::fromStdString(module.clientId)},
-            {QStringLiteral("settings"), settings},
-            {QStringLiteral("context"), QString::fromStdString(module.contextId)}};
-        const auto settingsObject = settings.toObject();
-        const bool isVst =
-            QFileInfo(module.modulePath).completeBaseName() == QStringLiteral("mod_vst_host") &&
-            !settingsObject.value(QStringLiteral("path")).toString().isEmpty() &&
-            !settingsObject.value(QStringLiteral("bits")).toString().isEmpty();
-        if (!isVst)
-        {
-            moduleRecords.append(WinJACKNexus::Patchbay::ProjectStateCodec::archiveModuleSettings(
-                moduleRecord, settingsObject));
-            continue;
-        }
-        const auto pluginPath = settingsObject.value(QStringLiteral("path")).toString();
-        vstRecords.append(QJsonObject{
-            {QStringLiteral("node"), QString::fromStdString(module.clientId)},
-            {QStringLiteral("modulePath"), moduleRecord.value(QStringLiteral("path"))},
-            {QStringLiteral("index"), static_cast<int>(module.index)},
-            {QStringLiteral("type"),
-             pluginPath.endsWith(QStringLiteral(".vst3"), Qt::CaseInsensitive)
-                 ? QStringLiteral("vst3")
-                 : QStringLiteral("vst2")},
-            {QStringLiteral("path"), pluginPath},
-            {QStringLiteral("internalPlugin"),
-             settingsObject.value(QStringLiteral("internalPlugin"))},
-            {QStringLiteral("clientName"), settingsObject.value(QStringLiteral("clientName"))},
-            {QStringLiteral("portDisplayMode"),
-             settingsObject.value(QStringLiteral("portDisplayMode"))},
-            {QStringLiteral("settings"), settings},
-            {QStringLiteral("context"), QString::fromStdString(module.contextId)}});
-    }
 
-    const auto interfaceToJson = [](const PatchbayInterfaceInfo &interfaceNode) {
-        return QJsonObject{
-            {QStringLiteral("id"), QString::fromStdString(interfaceNode.id)},
-            {QStringLiteral("port"), QString::fromStdString(interfaceNode.portId)},
-            {QStringLiteral("externalPort"), QString::fromStdString(interfaceNode.externalPortId)},
-            {QStringLiteral("type"), interfaceNode.type},
-            {QStringLiteral("name"), interfaceNode.name},
-            {QStringLiteral("kind"), portKindName(interfaceNode.kind)},
-            {QStringLiteral("direction"), directionName(interfaceNode.direction)},
-            {QStringLiteral("x"), interfaceNode.position.x()},
-            {QStringLiteral("y"), interfaceNode.position.y()}};
-    };
-    QJsonArray subGraphRecords;
-    for (const auto &subGraph : subGraphs)
-    {
-        QJsonArray nodes;
-        for (const auto &node : subGraph.nodes)
-        {
-            QJsonArray nodeInterfaces;
-            for (const auto &interfaceNode : node.interfaces)
-                nodeInterfaces.append(interfaceToJson(interfaceNode));
-            nodes.append(QJsonObject{{QStringLiteral("id"), QString::fromStdString(node.id)},
-                                     {QStringLiteral("name"), node.name},
-                                     {QStringLiteral("x"), node.position.x()},
-                                     {QStringLiteral("y"), node.position.y()},
-                                     {QStringLiteral("interfaces"), nodeInterfaces}});
-        }
-        QJsonArray interfaces;
-        for (const auto &interfaceNode : subGraph.interfaces)
-            interfaces.append(interfaceToJson(interfaceNode));
-        QJsonArray graphConnections;
-        for (const auto &connection : subGraph.connections)
-        {
-            graphConnections.append(QJsonObject{
-                {QStringLiteral("source"), QString::fromStdString(connection.sourcePortId)},
-                {QStringLiteral("destination"),
-                 QString::fromStdString(connection.destinationPortId)},
-                {QStringLiteral("alive"), connection.alive}});
-        }
-        subGraphRecords.append(
-            QJsonObject{{QStringLiteral("context"), QString::fromStdString(subGraph.context.id)},
-                        {QStringLiteral("title"), subGraph.context.title},
-                        {QStringLiteral("nodes"), nodes},
-                        {QStringLiteral("interfaces"), interfaces},
-                        {QStringLiteral("connections"), graphConnections}});
-    }
-
-    auto root = QJsonObject{{QStringLiteral("version"), 2},
+    const auto version = WinJACKNexus::Patchbay::Rack::requiresSplitters(modules) ? 3 : 2;
+    auto root = QJsonObject{
+        {QStringLiteral("version"), version},
                             {QStringLiteral("app"), QStringLiteral("WinJACKNexus")},
                             {QStringLiteral("clients"), clients},
                             {QStringLiteral("ports"), ports},
                             {QStringLiteral("connections"), connections},
                             {QStringLiteral("layouts"), layouts},
-                            {QStringLiteral("modules"), moduleRecords},
-                            {QStringLiteral("vsts"), vstRecords},
-                            {QStringLiteral("subgraphs"), subGraphRecords},
                             {QStringLiteral("mixers"), QJsonArray{}},
                             {QStringLiteral("switches"), QJsonArray{}}};
+    if (!writeProjectNodes(root, modules, subGraphs))
+        return false;
+    if (version == 3 && !migrationReport_.isEmpty())
+        root.insert("rackMigration", migrationReport_);
+    if (!rackLayout_.cabinets.empty())
+        root.insert(QStringLiteral("rackView"), rackLayout_.save());
     const auto meterbridgeState = meterbridgeProjectStateFromService();
     root.insert(QStringLiteral("meters"),
                 meterbridgeState.value(QStringLiteral("meters")).toArray());
@@ -1387,15 +1368,16 @@ bool PatchbayCanvas::loadProject(const QString &filePath,
                                  std::vector<PatchbayProjectModule> &modules,
                                  std::vector<PatchbaySubGraphProject> &subGraphs)
 {
+    migrationError_.clear();
     QFile file(filePath);
     if (!file.open(QIODevice::ReadOnly))
         return false;
 
     QJsonParseError error;
     const auto document = QJsonDocument::fromJson(file.readAll(), &error);
+    const auto version = document.object().value(QStringLiteral("version")).toInt();
     if (error.error != QJsonParseError::NoError || !document.isObject() ||
-        (document.object().value(QStringLiteral("version")).toInt() != 1 &&
-         document.object().value(QStringLiteral("version")).toInt() != 2))
+        document.object().value("format") == "wjnrack" || version < 1 || version > 3)
     {
         return false;
     }
@@ -1408,7 +1390,7 @@ bool PatchbayCanvas::loadProject(const QString &filePath,
         (!switchValue.isString() ||
          !WinJACKNexus::ControlDeck::State::fromBase64(switchValue.toString(), &switchState)))
         return false;
-    meterbridgeProjectState_ = {
+    const QJsonObject meterState = {
         {QStringLiteral("meters"), root.value(QStringLiteral("meters")).toArray()},
         {QStringLiteral("meterbridgeWindow"),
          root.value(QStringLiteral("meterbridgeWindow")).toObject()}};
@@ -1430,22 +1412,8 @@ bool PatchbayCanvas::loadProject(const QString &filePath,
         project.clients.push_back(std::move(client));
     }
 
-    for (const auto &value : root.value(QStringLiteral("ports")).toArray())
-    {
-        const auto item = value.toObject();
-        PortInfo port;
-        port.id = item.value(QStringLiteral("id")).toString().toStdString();
-        port.clientId = item.value(QStringLiteral("client")).toString().toStdString();
-        port.name = item.value(QStringLiteral("name")).toString().toStdString();
-        if (port.id.empty() || port.clientId.empty() || port.name.empty())
-            return false;
-        port.alias = item.value(QStringLiteral("alias")).toString().toStdString();
-        port.kind = portKindFromName(item.value(QStringLiteral("kind")).toString());
-        port.direction = directionFromName(item.value(QStringLiteral("direction")).toString());
-        port.ordinal = static_cast<std::uint32_t>(item.value(QStringLiteral("ordinal")).toInt());
-        port.alive = item.value(QStringLiteral("alive")).toBool(true);
-        project.ports.push_back(std::move(port));
-    }
+    if (!readPorts(root.value(QStringLiteral("ports")).toArray(), project.ports))
+        return false;
 
     for (const auto &value : root.value(QStringLiteral("connections")).toArray())
     {
@@ -1461,111 +1429,22 @@ bool PatchbayCanvas::loadProject(const QString &filePath,
     }
 
     std::vector<PatchbayProjectModule> loadedModules;
-    const auto appendModule = [&loadedModules](const QJsonObject &item, const QString &pathField,
-                                               const QString &clientField) {
-        PatchbayProjectModule module;
-        module.modulePath = modulePathFromStorage(item.value(pathField).toString());
-        if (module.modulePath.isEmpty())
-            return true;
-        module.index = static_cast<std::uint32_t>(item.value(QStringLiteral("index")).toInt());
-        module.clientId = item.value(clientField).toString().toStdString();
-        module.contextId =
-            item.value(QStringLiteral("context")).toString(QStringLiteral("main")).toStdString();
-        QJsonObject restored;
-        if (!WinJACKNexus::Patchbay::ProjectStateCodec::restoreModuleSettings(item, restored))
-            return false;
-        if (item.contains(QStringLiteral("settingsBase64")) ||
-            item.value(QStringLiteral("settings")).isObject())
-            module.settingsJson =
-                QJsonDocument(restored).toJson(QJsonDocument::Compact).toStdString();
-        loadedModules.push_back(std::move(module));
-        return true;
-    };
-    for (const auto &value : root.value(QStringLiteral("modules")).toArray())
-    {
-        if (!appendModule(value.toObject(), QStringLiteral("path"), QStringLiteral("client")))
-            return false;
-    }
-    for (const auto &value : root.value(QStringLiteral("vsts")).toArray())
-    {
-        const auto item = value.toObject();
-        if (item.value(QStringLiteral("modulePath")).toString().isEmpty())
-            continue;
-        if (!appendModule(item, QStringLiteral("modulePath"), QStringLiteral("node")))
-            return false;
-    }
-
-    const auto interfaceFromJson = [](const QJsonObject &item,
-                                      PatchbayInterfaceInfo &interfaceNode) {
-        interfaceNode.id = item.value(QStringLiteral("id")).toString().toStdString();
-        interfaceNode.portId = item.value(QStringLiteral("port")).toString().toStdString();
-        interfaceNode.externalPortId =
-            item.value(QStringLiteral("externalPort")).toString().toStdString();
-        interfaceNode.type = item.value(QStringLiteral("type")).toString();
-        interfaceNode.name = item.value(QStringLiteral("name")).toString();
-        interfaceNode.kind = portKindFromName(item.value(QStringLiteral("kind")).toString());
-        interfaceNode.direction =
-            directionFromName(item.value(QStringLiteral("direction")).toString());
-        interfaceNode.position = {item.value(QStringLiteral("x")).toDouble(),
-                                  item.value(QStringLiteral("y")).toDouble()};
-        return !interfaceNode.id.empty() && !interfaceNode.type.isEmpty() &&
-               !interfaceNode.name.isEmpty() && interfaceNode.kind != PortKind::unknown &&
-               interfaceNode.direction != Direction::unknown;
-    };
     std::vector<PatchbaySubGraphProject> loadedSubGraphs;
-    std::unordered_set<std::string> contextIds;
-    for (const auto &value : root.value(QStringLiteral("subgraphs")).toArray())
-    {
-        const auto item = value.toObject();
-        PatchbaySubGraphProject subGraph;
-        subGraph.context.id = item.value(QStringLiteral("context")).toString().toStdString();
-        subGraph.context.title = item.value(QStringLiteral("title")).toString();
-        subGraph.context.isSubGraph = subGraph.context.id != "main";
-        if (subGraph.context.id.empty() || !contextIds.insert(subGraph.context.id).second)
-            return false;
-        for (const auto &nodeValue : item.value(QStringLiteral("nodes")).toArray())
-        {
-            const auto nodeItem = nodeValue.toObject();
-            PatchbaySubGraphInfo node;
-            node.id = nodeItem.value(QStringLiteral("id")).toString().toStdString();
-            node.name = nodeItem.value(QStringLiteral("name")).toString();
-            node.position = {nodeItem.value(QStringLiteral("x")).toDouble(),
-                             nodeItem.value(QStringLiteral("y")).toDouble()};
-            if (node.id.empty() || node.name.isEmpty())
-                return false;
-            for (const auto &interfaceValue :
-                 nodeItem.value(QStringLiteral("interfaces")).toArray())
-            {
-                PatchbayInterfaceInfo interfaceNode;
-                if (!interfaceFromJson(interfaceValue.toObject(), interfaceNode))
-                    return false;
-                node.interfaces.push_back(std::move(interfaceNode));
-            }
-            subGraph.nodes.push_back(std::move(node));
-        }
-        for (const auto &interfaceValue : item.value(QStringLiteral("interfaces")).toArray())
-        {
-            PatchbayInterfaceInfo interfaceNode;
-            if (!interfaceFromJson(interfaceValue.toObject(), interfaceNode))
-                return false;
-            subGraph.interfaces.push_back(std::move(interfaceNode));
-        }
-        for (const auto &connectionValue : item.value(QStringLiteral("connections")).toArray())
-        {
-            const auto connectionItem = connectionValue.toObject();
-            ConnectionInfo connection;
-            connection.sourcePortId =
-                connectionItem.value(QStringLiteral("source")).toString().toStdString();
-            connection.destinationPortId =
-                connectionItem.value(QStringLiteral("destination")).toString().toStdString();
-            connection.alive = connectionItem.value(QStringLiteral("alive")).toBool(true);
-            if (connection.sourcePortId.empty() || connection.destinationPortId.empty())
-                return false;
-            subGraph.connections.push_back(std::move(connection));
-        }
-        loadedSubGraphs.push_back(std::move(subGraph));
-    }
+    if (!readProjectNodes(root, loadedModules, loadedSubGraphs))
+        return false;
 
+    for (const auto &layout : root.value("layouts").toArray())
+        if (layout.toObject().value("key").toString().isEmpty())
+            return false;
+    QJsonObject conversion;
+    if (!WinJACKNexus::Patchbay::Rack::prepareProject(version, project, loadedModules, loadedSubGraphs,
+                                                      conversion, migrationError_))
+        return false;
+    // Publish only after validation, including disconnected branches and every
+    // virtual graph, so a rejected project cannot change the current session.
+    migrationSource_ = conversion.isEmpty() ? QString{} : QFileInfo(filePath).absoluteFilePath();
+    migrationReport_ = conversion.isEmpty() ? root.value("rackMigration").toObject() : conversion;
+    meterbridgeProjectState_ = meterState;
     auto settings = patchbaySettings();
     for (const auto &client : project.clients)
     {
@@ -1578,20 +1457,20 @@ bool PatchbayCanvas::loadProject(const QString &filePath,
     {
         const auto item = value.toObject();
         const auto key = item.value(QStringLiteral("key")).toString();
-        if (key.isEmpty())
-            return false;
         settings.setValue(QStringLiteral("layout/%1/x").arg(key),
                           item.value(QStringLiteral("x")).toDouble());
         settings.setValue(QStringLiteral("layout/%1/y").arg(key),
                           item.value(QStringLiteral("y")).toDouble());
     }
+    rackLayout_ = WinJACKNexus::Patchbay::Rack::Layout::read(root.value("rackView").toObject());
+    ++rackGeneration_;
     savedJackConnections_ = project.connections;
     jackConnectionRestoreRetries_ = 0;
     setSnapshot(project);
     modules = std::move(loadedModules);
     subGraphs = std::move(loadedSubGraphs);
     controlDeckProjectState_ = switchValue.toString();
-    projectDirty_ = false;
+    projectDirty_ = !migrationSource_.isEmpty();
     return true;
 }
 
@@ -1617,12 +1496,14 @@ bool PatchbayCanvas::restoreJackConnections(WinJACKNexus::Audio::JackClient &cli
     };
     bool restored = false;
     bool pending = false;
-    const auto &connections =
-        snapshot_.connections.empty() ? savedJackConnections_ : snapshot_.connections;
-    for (const auto &connection : connections)
+    std::vector<ConnectionInfo> remaining;
+    for (const auto &connection : savedJackConnections_)
     {
         if (!connection.alive)
+        {
+            remaining.push_back(connection);
             continue;
+        }
 
         const auto *sourceId = currentPortId(connection.sourcePortId);
         const auto *destinationId = currentPortId(connection.destinationPortId);
@@ -1639,36 +1520,60 @@ bool PatchbayCanvas::restoreJackConnections(WinJACKNexus::Audio::JackClient &cli
             snapshot_.ports.cbegin(), snapshot_.ports.cend(), [&destinationId](const auto &port) {
                 return destinationId != nullptr && port.id == *destinationId;
             });
-        if (source == nullptr || destination == nullptr)
-        {
-            pending = true;
-            continue;
-        }
-        if (resolvedSourceId == resolvedDestinationId ||
+        if (!source || !destination || resolvedSourceId == resolvedDestinationId ||
             (sourceInfo != snapshot_.ports.cend() && destinationInfo != snapshot_.ports.cend() &&
              sourceInfo->clientId == destinationInfo->clientId))
+        {
+            pending = true;
+            remaining.push_back(connection);
             continue;
-
-        bool alreadyConnected = false;
-        if (const auto **names = api.portGetConnections(source); names != nullptr)
-        {
-            for (const auto **name = names; *name != nullptr; ++name)
-                alreadyConnected = alreadyConnected || resolvedDestinationId == *name;
-            api.freeMemory(const_cast<void *>(static_cast<const void *>(names)));
         }
-
-        if (!alreadyConnected)
+        // Retire an imported route once it is confirmed. A later disconnect
+        // from an external JACK client must not replay a stale saved edge.
+        bool present = false;
+        bool occupied = false;
+        for (const auto *port : {source, destination})
         {
-            if (api.connect(client.nativeHandle(), resolvedSourceId.c_str(),
-                            resolvedDestinationId.c_str()) == 0)
-                restored = true;
-            else
-                pending = true;
+            if (const auto **names = api.portGetConnections(port))
+            {
+                for (const auto **name = names; *name; ++name)
+                {
+                    occupied = true;
+                    if (port == source && resolvedDestinationId == *name)
+                        present = true;
+                }
+                api.freeMemory(names);
+            }
         }
+        if (present || (!occupied && api.connect(client.nativeHandle(), resolvedSourceId.c_str(),
+                                                 resolvedDestinationId.c_str()) == 0))
+        {
+            restored = true;
+            if (std::none_of(snapshot_.connections.begin(), snapshot_.connections.end(),
+                             [&](const auto &edge) {
+                                 return edge.sourcePortId == resolvedSourceId &&
+                                        edge.destinationPortId == resolvedDestinationId;
+                             }))
+                snapshot_.connections.push_back({resolvedSourceId, resolvedDestinationId});
+        }
+        else
+        {
+            pending = true;
+            remaining.push_back(connection);
+        }
+    }
+    savedJackConnections_ = std::move(remaining);
+    if (restored)
+    {
+        invalidateRack();
+        scheduleSnapshotRefresh();
     }
     if (pending && ++jackConnectionRestoreRetries_ < 5)
     {
-        QTimer::singleShot(100, this, [this, &client] { restoreJackConnections(client); });
+        QTimer::singleShot(100, this, [this, &client, generation = rackGeneration_] {
+            if (generation == rackGeneration_)
+                restoreJackConnections(client);
+        });
     }
     else if (!pending)
     {
@@ -1757,24 +1662,24 @@ void PatchbayCanvas::setSnapshot(const Snapshot &snapshot)
         return generatedClientIds.contains(port.clientId);
     });
 
-    const auto portName = [](const PatchbayInterfaceInfo &interfaceNode) {
-        return interfaceNode.name.toStdString();
+    const auto portLabel = [](const PatchbayInterfaceInfo &port) {
+        return WinJACKNexus::Patchbay::Rack::interfaceLabel(port.type, port.name).toStdString();
     };
     const auto addInterfaceClient = [&restored,
-                                     &portName](const PatchbayInterfaceInfo &interfaceNode) {
+                                     &portLabel](const PatchbayInterfaceInfo &interfaceNode) {
         if (interfaceNode.id.empty() || interfaceNode.portId.empty())
             return;
         ClientInfo client;
         client.id = interfaceNode.id;
         client.name = interfaceNode.name.toStdString();
-        client.alias = client.name;
+        client.alias = portLabel(interfaceNode);
         client.x = interfaceNode.position.x();
         client.y = interfaceNode.position.y();
         restored.clients.push_back(std::move(client));
         restored.ports.push_back({.id = interfaceNode.portId,
                                   .clientId = interfaceNode.id,
-                                  .name = portName(interfaceNode),
-                                  .alias = interfaceNode.name.toStdString(),
+                                  .name = interfaceNode.name.toStdString(),
+                                  .alias = portLabel(interfaceNode),
                                   .kind = interfaceNode.kind,
                                   .direction = interfaceNode.direction,
                                   .groupHints = interfaceNode.direction == Direction::input
@@ -1783,7 +1688,7 @@ void PatchbayCanvas::setSnapshot(const Snapshot &snapshot)
                                   .ordinal = 0,
                                   .alive = true});
     };
-    const auto addSubGraphClient = [&restored, &portName](const PatchbaySubGraphInfo &subGraph) {
+    const auto addSubGraphClient = [&restored, &portLabel](const PatchbaySubGraphInfo &subGraph) {
         ClientInfo client;
         client.id = subGraph.id;
         client.name = subGraph.name.toStdString();
@@ -1803,8 +1708,8 @@ void PatchbayCanvas::setSnapshot(const Snapshot &snapshot)
                 interfaceNode.direction == Direction::input ? Direction::output : Direction::input;
             restored.ports.push_back({.id = externalPortId,
                                       .clientId = subGraph.id,
-                                      .name = portName(interfaceNode),
-                                      .alias = interfaceNode.name.toStdString(),
+                                      .name = interfaceNode.name.toStdString(),
+                                      .alias = portLabel(interfaceNode),
                                       .kind = interfaceNode.kind,
                                       .direction = externalDirection,
                                       .groupHints = externalDirection == Direction::input
@@ -1899,10 +1804,18 @@ void PatchbayCanvas::setSnapshot(const Snapshot &snapshot)
             client.split = false;
     }
     if (hasSameRenderableGraph(renderedSnapshot_, restored))
+    {
+        if (!hasSameRenderableGraph(snapshot_, restored))
+        {
+            snapshot_ = std::move(restored);
+            invalidateRack();
+        }
         return;
+    }
 
     cancelDragState();
     snapshot_ = std::move(restored);
+    invalidateRack();
     renderedSnapshot_ = snapshot_;
     scene()->clear();
 
@@ -2045,7 +1958,9 @@ void PatchbayCanvas::setSnapshot(const Snapshot &snapshot)
             [this](const QPointF &position) { updatePortDrag(position); },
             [this](const QPointF &position) { finishPortDrag(position); },
             [this, id = subGraph.id] {
-                if (subGraphNodeDoubleClickHandler_)
+                if (rackOpenHandler_)
+                    rackOpenHandler_(id);
+                else if (subGraphNodeDoubleClickHandler_)
                     subGraphNodeDoubleClickHandler_(id);
             });
         node->setPos(client->x, client->y);
@@ -2183,6 +2098,11 @@ void PatchbayCanvas::newProject()
     savedJackConnections_.clear();
     jackConnectionRestoreRetries_ = 0;
     pendingPortId_.clear();
+    rackLayout_ = {};
+    migrationSource_.clear();
+    migrationReport_ = {};
+    migrationError_.clear();
+    ++rackGeneration_;
     meterbridgeProjectState_ = {};
     controlDeckProjectState_.clear();
     setSnapshot(snapshot_);
@@ -2349,6 +2269,12 @@ void PatchbayCanvas::setModuleNodeHandlers(
     showModuleNodeGui_ = std::move(showModuleNodeGui);
     canShowModuleNodeGui_ = std::move(canShowModuleNodeGui);
     pasteModuleNode_ = std::move(pasteModuleNode);
+}
+
+void PatchbayCanvas::populateDeviceMenu(QMenu &menu) const
+{
+    if (nodeAddMenuHandler_ && sceneContext_.isSubGraph)
+        nodeAddMenuHandler_(menu, scene()->itemsBoundingRect().bottomLeft() + QPointF(0, 48));
 }
 
 void PatchbayCanvas::setNodeAddMenuHandler(std::function<void(QMenu &, const QPointF &)> handler)
@@ -2774,29 +2700,22 @@ void PatchbayCanvas::contextMenuEvent(QContextMenuEvent *event)
         const auto destination = item->data(2).toString().toStdString();
         auto *disconnect = canvasAction(menu, "action.disconnect", "Disconnect");
         if (menu.exec(event->globalPos()) == disconnect)
-        {
-            const auto exists =
-                std::any_of(snapshot_.connections.cbegin(), snapshot_.connections.cend(),
-                            [&source, &destination](const ConnectionInfo &connection) {
-                                return connection.sourcePortId == source &&
-                                       connection.destinationPortId == destination;
-                            });
-            if (exists && disconnectPortPair(source, destination))
-            {
-                std::erase_if(snapshot_.connections,
-                              [&source, &destination](const ConnectionInfo &connection) {
-                                  return connection.sourcePortId == source &&
-                                         connection.destinationPortId == destination;
-                              });
-                forgetLogicalConnection(source, destination);
-                forgetSavedJackConnection(source, destination);
-                setSnapshot(snapshot_);
-                projectDirty_ = true;
-            }
-        }
+            editConnection(source, destination, false);
         return;
     }
 
+    // Keep the original scene point even while the native menu and file
+    // picker move the mouse. The same command is available with a selection.
+    const auto addImport = [this, &menu, at = mapToScene(event->pos())](const std::string &id = {}) {
+        if (!rackFileHandler_)
+            return;
+        auto *action = canvasAction(menu, "rack.archive.import", "Import .wjnrack...");
+        connect(action, &QAction::triggered, this, [this, id, at] {
+            const auto position =
+                id.empty() ? at : scene()->itemsBoundingRect().bottomLeft() + QPointF(0, 48);
+            rackFileHandler_(id, position, false);
+        });
+    };
     const auto selectedItems = scene()->selectedItems();
     const auto selectedCount = std::count_if(
         selectedItems.cbegin(), selectedItems.cend(), [this](const auto *selectedItem) {
@@ -2811,6 +2730,8 @@ void PatchbayCanvas::contextMenuEvent(QContextMenuEvent *event)
         auto *removeSelected = canvasAction(menu, "action.removeSelected", "Delete selected nodes");
         QAction *pasteSelected =
             copiedNodes_.empty() ? nullptr : canvasAction(menu, "action.paste", "Paste nodes");
+        if (!item)
+            addImport();
         const auto *chosen = menu.exec(event->globalPos());
         if (chosen == copySelected)
             copySelectedNodes();
@@ -2838,6 +2759,25 @@ void PatchbayCanvas::contextMenuEvent(QContextMenuEvent *event)
         const bool canSplit =
             client != snapshot_.clients.cend() && !isSubGraph && clientCanSplit(snapshot_, id);
         auto *center = canvasAction(menu, "action.center", "Center on node");
+        auto *openRack =
+            isSubGraph && rackOpenHandler_ ? canvasAction(menu, "rack.open", "Open rack") : nullptr;
+        auto *editGraph = isSubGraph && subGraphNodeDoubleClickHandler_
+                              ? canvasAction(menu, "rack.editGraph", "Edit subgraph")
+                              : nullptr;
+        if (isSubGraph && subGraphDeviceMenu_)
+        {
+            auto *add = menu.addMenu(canvasText("rack.addDevice", "Add device"));
+            connect(add, &QMenu::aboutToShow, this, [this, add, id] {
+                if (add->isEmpty())
+                    subGraphDeviceMenu_(*add, id);
+            });
+        }
+        if (isSubGraph && rackFileHandler_)
+        {
+            auto *save = canvasAction(menu, "rack.archive.save", "Save rack as .wjnrack...");
+            connect(save, &QAction::triggered, this, [this, id] { rackFileHandler_(id, {}, true); });
+            addImport(id);
+        }
         auto *rename = canvasAction(menu, "action.rename", "Rename node");
         QAction *split = nullptr;
         if (canSplit)
@@ -2859,7 +2799,13 @@ void PatchbayCanvas::contextMenuEvent(QContextMenuEvent *event)
             }
         }
         const auto *selected = menu.exec(event->globalPos());
-        if (selected == center)
+        if (!selected)
+            return;
+        if (selected == openRack)
+            rackOpenHandler_(id);
+        else if (selected == editGraph)
+            subGraphNodeDoubleClickHandler_(id);
+        else if (selected == center)
         {
             centerOn(item);
         }
@@ -2946,42 +2892,15 @@ void PatchbayCanvas::contextMenuEvent(QContextMenuEvent *event)
         }
         else if (selected == disconnectAll)
         {
-            std::vector<ConnectionInfo> disconnected;
-            for (const auto &connection : snapshot_.connections)
-            {
-                const auto hasClient = [this, &id](const std::string &portId) {
-                    const auto port =
-                        std::find_if(snapshot_.ports.cbegin(), snapshot_.ports.cend(),
-                                     [&portId](const PortInfo &port) { return port.id == portId; });
-                    return port != snapshot_.ports.cend() && port->clientId == id;
-                };
-                if ((hasClient(connection.sourcePortId) ||
-                     hasClient(connection.destinationPortId)) &&
-                    disconnectPortPair(connection.sourcePortId, connection.destinationPortId))
-                {
-                    disconnected.push_back(connection);
-                }
-            }
-            if (!disconnected.empty())
-            {
-                for (const auto &connection : disconnected)
-                {
-                    forgetLogicalConnection(connection.sourcePortId, connection.destinationPortId);
-                    forgetSavedJackConnection(connection.sourcePortId,
-                                              connection.destinationPortId);
-                }
-                std::erase_if(snapshot_.connections, [&disconnected](
-                                                         const ConnectionInfo &connection) {
-                    return std::any_of(disconnected.cbegin(), disconnected.cend(),
-                                       [&connection](const auto &removed) {
-                                           return removed.sourcePortId == connection.sourcePortId &&
-                                                  removed.destinationPortId ==
-                                                      connection.destinationPortId;
-                                       });
+            const auto connections = snapshot_.connections;
+            const auto belongs = [&](const auto &portId) {
+                return std::any_of(snapshot_.ports.begin(), snapshot_.ports.end(), [&](const auto &port) {
+                    return port.id == portId && port.clientId == id;
                 });
-                setSnapshot(snapshot_);
-                projectDirty_ = true;
-            }
+            };
+            for (const auto &edge : connections)
+                if (belongs(edge.sourcePortId) || belongs(edge.destinationPortId))
+                    editConnection(edge.sourcePortId, edge.destinationPortId, false);
         }
         else if (selected == copy)
         {
@@ -3053,6 +2972,7 @@ void PatchbayCanvas::contextMenuEvent(QContextMenuEvent *event)
         auto *add = menu.addMenu(canvasText("action.addNode", "Add node"));
         nodeAddMenuHandler_(*add, mapToScene(event->pos()));
     }
+    addImport();
     auto *fit = canvasAction(menu, "action.fitAll", "Fit all nodes");
     auto *reset = canvasAction(menu, "action.resetZoom", "Reset zoom");
     QAction *paste = nullptr;
@@ -3070,6 +2990,12 @@ void PatchbayCanvas::contextMenuEvent(QContextMenuEvent *event)
 
 void PatchbayCanvas::keyPressEvent(QKeyEvent *event)
 {
+    if (cableUndo_ && (event->matches(QKeySequence::Undo) || event->matches(QKeySequence::Redo)))
+    {
+        cableUndo_(event->matches(QKeySequence::Redo));
+        event->accept();
+        return;
+    }
     if (event->matches(QKeySequence::Copy) && copySelectedNodes())
     {
         event->accept();
@@ -3109,6 +3035,82 @@ void PatchbayCanvas::wheelEvent(QWheelEvent *event)
     event->accept();
 }
 
+bool PatchbayCanvas::canConnectPorts(const std::string &source, const std::string &destination) const
+{
+    if (editingCable_ || source.empty() || destination.empty() || source == destination)
+        return false;
+    auto find = [&](const std::string &id) {
+        return std::find_if(snapshot_.ports.begin(), snapshot_.ports.end(),
+                            [&](const auto &port) { return port.id == id; });
+    };
+    const auto from = find(source), to = find(destination);
+    if (from == snapshot_.ports.end() || to == snapshot_.ports.end() || !from->alive || !to->alive ||
+        from->direction != Direction::output || to->direction != Direction::input ||
+        from->kind == PortKind::unknown || from->kind != to->kind || from->clientId == to->clientId)
+        return false;
+    const auto occupied = [&](const auto &edges) {
+        return std::any_of(edges.begin(), edges.end(), [&](const auto &edge) {
+            return edge.sourcePortId == source || edge.destinationPortId == destination;
+        });
+    };
+    if (occupied(snapshot_.connections) || occupied(logicalConnections_) ||
+        occupied(pendingLogicalConnections_) || occupied(savedJackConnections_))
+        return false;
+    return !connectionValidator_ || connectionValidator_(source, destination);
+}
+
+bool PatchbayCanvas::editConnection(std::string source, std::string destination, bool connect, bool record)
+{
+    if (editingCable_ || (connect && !canConnectPorts(source, destination)))
+        return false;
+    const auto matches = [&](const auto &edge) {
+        return edge.sourcePortId == source && edge.destinationPortId == destination;
+    };
+    const auto contains = [&](const auto &edges) {
+        return std::any_of(edges.begin(), edges.end(), matches);
+    };
+    const auto valid = std::find_if(snapshot_.connections.begin(), snapshot_.connections.end(), matches);
+    if (!connect && valid == snapshot_.connections.end() && !contains(pendingLogicalConnections_) &&
+        !contains(logicalConnections_) && !contains(savedJackConnections_))
+        return false;
+    const auto project = rackGeneration_;
+    const bool pending = contains(pendingLogicalConnections_) ||
+                         (valid != snapshot_.connections.end() && !valid->alive) ||
+                         (valid == snapshot_.connections.end() && contains(savedJackConnections_));
+    {
+        QScopedValueRollback<bool> lock(editingCable_, true);
+        if (connect ? !connectPortPair(source, destination)
+                    : (!pending && !disconnectPortPair(source, destination)))
+            return false;
+    }
+    if (project != rackGeneration_)
+        return false;
+    if (connect)
+    {
+        const ConnectionInfo connection{source, destination};
+        if (!contains(snapshot_.connections))
+            snapshot_.connections.push_back(connection);
+        if (sceneContext_.isSubGraph)
+            rememberLogicalConnection(connection);
+    }
+    else
+    {
+        std::erase_if(snapshot_.connections, matches);
+        std::erase_if(pendingLogicalConnections_, matches);
+        forgetLogicalConnection(source, destination);
+        forgetSavedJackConnection(source, destination);
+    }
+    pendingPortId_.clear();
+    projectDirty_ = true;
+    invalidateRack();
+    // Repainting the scene here would delete the graphics item delivering
+    // its mouse-release event. The authoritative snapshot is already current.
+    scheduleSnapshotRefresh();
+    if (record && !pending)
+        Q_EMIT connectionEdited(QString::fromStdString(source), QString::fromStdString(destination), connect);
+    return true;
+}
+
 void PatchbayCanvas::activatePort(const std::string &portId)
 {
     const auto findPort = [this](const std::string &id) {
@@ -3139,26 +3141,8 @@ void PatchbayCanvas::activatePort(const std::string &portId)
 
     const auto &source = pending->direction == Direction::output ? *pending : *port;
     const auto &destination = pending->direction == Direction::input ? *pending : *port;
-    const bool exists = std::any_of(snapshot_.connections.cbegin(), snapshot_.connections.cend(),
-                                    [&source, &destination](const ConnectionInfo &connection) {
-                                        return connection.sourcePortId == source.id &&
-                                               connection.destinationPortId == destination.id;
-                                    });
-    if (!exists)
-    {
-        if (!connectPortPair(source.id, destination.id))
-        {
-            pendingPortId_.clear();
-            return;
-        }
-        const ConnectionInfo connection{source.id, destination.id};
-        snapshot_.connections.push_back(connection);
-        if (sceneContext_.isSubGraph)
-            rememberLogicalConnection(connection);
-        projectDirty_ = true;
-    }
     pendingPortId_.clear();
-    scheduleSnapshotRefresh();
+    editConnection(source.id, destination.id, true);
 }
 
 void PatchbayCanvas::beginPortDrag(const std::string &portId, const QPointF &position)
@@ -3236,13 +3220,7 @@ void PatchbayCanvas::updateConnectionDrag(const QPointF &position)
     if (source == snapshot_.ports.cend())
         return;
     const auto *node = dynamic_cast<CanvasNode *>(scene()->itemAt(position, QTransform()));
-    const auto targetId = node == nullptr ? std::string() : node->portIdAt(position);
-    const auto target =
-        std::find_if(snapshot_.ports.cbegin(), snapshot_.ports.cend(),
-                     [&targetId](const PortInfo &port) { return port.id == targetId; });
-    const bool compatible = target != snapshot_.ports.cend() &&
-                            target->direction == Direction::input && target->kind == source->kind &&
-                            target->clientId != source->clientId;
+    const bool compatible = !node;
     CanvasNode *sourceNode = nullptr;
     for (auto *item : scene()->items())
     {
@@ -3284,60 +3262,8 @@ void PatchbayCanvas::finishConnectionDrag(const QPointF &position)
 
     const auto *node = dynamic_cast<CanvasNode *>(scene()->itemAt(position, QTransform()));
     const auto targetId = node == nullptr ? std::string() : node->portIdAt(position);
-    if (targetId == oldDestinationId)
-        return;
-
-    const auto oldConnection =
-        std::find_if(snapshot_.connections.cbegin(), snapshot_.connections.cend(),
-                     [&sourceId, &oldDestinationId](const ConnectionInfo &connection) {
-                         return connection.sourcePortId == sourceId &&
-                                connection.destinationPortId == oldDestinationId;
-                     });
-    if (oldConnection == snapshot_.connections.cend())
-        return;
-
-    const auto target =
-        std::find_if(snapshot_.ports.cbegin(), snapshot_.ports.cend(),
-                     [&targetId](const PortInfo &port) { return port.id == targetId; });
-    const auto source =
-        std::find_if(snapshot_.ports.cbegin(), snapshot_.ports.cend(),
-                     [&sourceId](const PortInfo &port) { return port.id == sourceId; });
-    const bool compatible = source != snapshot_.ports.cend() && target != snapshot_.ports.cend() &&
-                            source->direction == Direction::output &&
-                            target->direction == Direction::input && source->kind == target->kind &&
-                            source->clientId != target->clientId;
-    if (compatible)
-    {
-        const bool alreadyConnected =
-            std::any_of(snapshot_.connections.cbegin(), snapshot_.connections.cend(),
-                        [&sourceId, &targetId](const ConnectionInfo &connection) {
-                            return connection.sourcePortId == sourceId &&
-                                   connection.destinationPortId == targetId;
-                        });
-        if (alreadyConnected)
-            return;
-        if (!connectPortPair(sourceId, targetId))
-            return;
-        snapshot_.connections.erase(oldConnection);
-        disconnectPortPair(sourceId, oldDestinationId);
-        forgetLogicalConnection(sourceId, oldDestinationId);
-        const ConnectionInfo connection{sourceId, targetId};
-        snapshot_.connections.push_back(connection);
-        if (sceneContext_.isSubGraph)
-            rememberLogicalConnection(connection);
-    }
-    else if (targetId.empty())
-    {
-        snapshot_.connections.erase(oldConnection);
-        disconnectPortPair(sourceId, oldDestinationId);
-        forgetLogicalConnection(sourceId, oldDestinationId);
-    }
-    else
-    {
-        return;
-    }
-    projectDirty_ = true;
-    scheduleSnapshotRefresh();
+    if (targetId.empty() && !node && viewport()->rect().contains(mapFromScene(position)))
+        editConnection(sourceId, oldDestinationId, false);
 }
 
 void PatchbayCanvas::updatePortDrag(const QPointF &position)
@@ -3355,8 +3281,8 @@ void PatchbayCanvas::updatePortDrag(const QPointF &position)
         std::find_if(snapshot_.ports.cbegin(), snapshot_.ports.cend(),
                      [&targetId](const PortInfo &port) { return port.id == targetId; });
     const bool compatible = target != snapshot_.ports.cend() &&
-                            target->direction != source->direction &&
-                            target->kind == source->kind && target->clientId != source->clientId;
+        (source->direction == Direction::output ? canConnectPorts(source->id, targetId)
+                                                                    : canConnectPorts(targetId, source->id));
     CanvasNode *sourceNode = nullptr;
     for (auto *item : scene()->items())
     {
@@ -3405,22 +3331,8 @@ void PatchbayCanvas::finishPortDrag(const QPointF &position)
         return;
     const auto &output = source->direction == Direction::output ? *source : *target;
     const auto &input = source->direction == Direction::input ? *source : *target;
-    const bool exists = std::any_of(snapshot_.connections.cbegin(), snapshot_.connections.cend(),
-                                    [&output, &input](const ConnectionInfo &connection) {
-                                        return connection.sourcePortId == output.id &&
-                                               connection.destinationPortId == input.id;
-                                    });
-    if (!exists)
-    {
-        if (!connectPortPair(output.id, input.id))
-            return;
-        const ConnectionInfo connection{output.id, input.id};
-        snapshot_.connections.push_back(connection);
-        if (sceneContext_.isSubGraph)
-            rememberLogicalConnection(connection);
-        projectDirty_ = true;
-        scheduleSnapshotRefresh();
-    }
+    pendingPortId_.clear();
+    editConnection(output.id, input.id, true);
 }
 
 void PatchbayCanvas::updateConnectionPaths()
@@ -3519,7 +3431,10 @@ void PatchbayCanvas::retryPendingLogicalConnections()
     for (const auto &connection : pending)
     {
         if (!connection.alive)
+        {
+            pendingLogicalConnections_.push_back(connection);
             continue;
+        }
         if (connectionConnectHandler_ &&
             connectionConnectHandler_(connection.sourcePortId, connection.destinationPortId))
         {
@@ -3532,7 +3447,9 @@ void PatchbayCanvas::retryPendingLogicalConnections()
     }
     if (!pendingLogicalConnections_.empty() && ++logicalConnectionRestoreRetries_ < 5)
     {
-        QTimer::singleShot(100, this, [this] {
+        QTimer::singleShot(100, this, [this, generation = rackGeneration_] {
+            if (generation != rackGeneration_)
+                return;
             retryPendingLogicalConnections();
             setSnapshot(snapshot_);
         });

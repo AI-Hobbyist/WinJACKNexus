@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include <WinJACKNexus/Node/ProcessingApi.h>
+#include <WinJACKNexus/Common/ControlDeckProcessor.hpp>
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -21,6 +24,34 @@ class VirtualGraph final
     static constexpr uint32_t midiEvents = 2048;
     static constexpr uint32_t midiBytes = 65536;
     static constexpr std::size_t invalidSlot = std::numeric_limits<std::size_t>::max();
+    // The control thread only writes muted. All ports belonging to one physical
+    // device share a single block snapshot, even for nested I/O junctions.
+    struct Power
+    {
+        std::atomic_bool muted{};
+
+        void beginBlock(float step, uint32_t frames) noexcept
+        {
+            const bool next = muted.load(std::memory_order_acquire);
+            switchedOff = next && !silent;
+            silent = next;
+            if (!initialized)
+            {
+                end = silent ? 0.0f : 1.0f;
+                initialized = true;
+            }
+            start = end;
+            increment = silent ? -step : step;
+            end = std::clamp(start + frames * increment, 0.0f, 1.0f);
+        }
+
+        bool initialized{};
+        bool silent{};
+        bool switchedOff{};
+        float start{}, end{}, increment{};
+    };
+    using PowerHandle = std::shared_ptr<Power>;
+
     struct Port
     {
         std::string id;
@@ -30,12 +61,15 @@ class VirtualGraph final
         uint32_t channels{};
         uint32_t direction{};
         bool junction{};
+        bool midiVelocity{};
+        PowerHandle power;
     };
     struct Processor
     {
         std::string id;
         void *instance{};
         const WjnNodeVirtualApiV1 *api{};
+        PowerHandle power;
     };
     struct Route
     {
@@ -47,6 +81,7 @@ class VirtualGraph final
         std::vector<Port> ports;
         std::vector<Processor> processors;
         std::vector<Route> routes;
+        double sampleRate = 48000.0;
     };
 
     bool rebuild(const Topology &topology, uint32_t maxFrames, std::string &error)
@@ -58,6 +93,8 @@ class VirtualGraph final
             {
                 return false;
             }
+            if (state_)
+                candidate->retainHeldNotes(*state_);
             state_.swap(candidate);
             error.clear();
             return true;
@@ -77,6 +114,40 @@ class VirtualGraph final
         }
         const auto found = state_->portSlots.find(id);
         return found == state_->portSlots.end() ? invalidSlot : found->second;
+    }
+    // The GUI can preview a route without recompiling or pausing the graph.
+    // Junctions have their own owners, even across multiple nesting levels.
+    bool canRoute(const std::string &source, const std::string &destination) const
+    {
+        const auto from = slot(source), to = slot(destination);
+        if (from == invalidSlot || to == invalidSlot || state_->hasOutput[from] || state_->hasInput[to])
+            return false;
+        const auto sourceOwner = state_->portOwners[from];
+        std::vector<bool> visited(state_->operations.size());
+        std::vector<std::size_t> pending{state_->portOwners[to]};
+        while (!pending.empty())
+        {
+            const auto entry = pending.back();
+            pending.pop_back();
+            if (entry == sourceOwner)
+                return false;
+            if (visited[entry])
+                continue;
+            visited[entry] = true;
+            for (const auto successor : state_->successors[entry])
+                pending.push_back(successor);
+        }
+        return true;
+    }
+
+
+    // A negative value means that no block has arrived since the previous read.
+    // One GUI-side consumer fans this out to every rack window.
+    float takePeak(std::size_t index) noexcept
+    {
+        if (!state_ || index >= state_->buffers.size())
+            return -1.0f;
+        return state_->peaks[index].exchange(-1.0f, std::memory_order_relaxed);
     }
 
     bool begin(uint32_t frames) noexcept
@@ -122,6 +193,10 @@ class VirtualGraph final
         {
             return;
         }
+        if (!frames)
+            return;
+        for (auto *device : state_->power)
+            device->beginBlock(state_->gainStep, frames);
         for (const auto index : state_->schedule)
         {
             auto &operation = state_->operations[index];
@@ -141,6 +216,9 @@ class VirtualGraph final
                     append(destination.output, source.output.events[event], frames);
                 }
             }
+            const auto *power = operation.processor.power.get();
+            for (const auto slot : operation.monitorBefore)
+                state_->publish(slot, frames, power, operation.audioOutputs.empty());
             if (!operation.processor.api)
             {
                 continue;
@@ -179,6 +257,8 @@ class VirtualGraph final
                 }
                 state_->buffers[operation.midiOutputSlots[index]].output = output;
             }
+            for (const auto slot : operation.monitorAfter)
+                state_->publish(slot, frames, power, true);
         }
     }
 
@@ -190,6 +270,40 @@ class VirtualGraph final
         std::vector<WjnNodeMidiEventV1> events;
         std::vector<uint8_t> bytes;
         WjnNodeMidiOutputV1 output{};
+        bool midiVelocity{};
+        std::unique_ptr<Common::ControlDeck::Midi> held;
+        bool releasing{};
+
+        void applyPower(const Power &power, uint32_t frames, bool ramp) noexcept
+        {
+            if (held)
+            {
+                releasing |= power.switchedOff;
+                if (power.silent || releasing)
+                {
+                    output.eventCount = output.byteCount = 0;
+                    if (releasing)
+                        releasing = !held->release([&](Common::ControlDeck::Event event) {
+                            return append(output, {0, uint32_t(event.bytes.size()), event.bytes.data()},
+                                          frames);
+                        });
+                }
+                return;
+            }
+            // Ramp a processor exactly once, at its output, or at the input
+            // of a sink. Keep advancing the DSP with zero input after fade-out.
+            if (power.silent && power.start == 0.0f)
+            {
+                for (auto *channel : channels)
+                    std::fill_n(channel, frames, 0.0f);
+            }
+            else if (ramp && power.start != power.end)
+            {
+                for (auto *channel : channels)
+                    for (uint32_t frame = 0; frame < frames; ++frame)
+                        channel[frame] *= std::clamp(power.start + (frame + 1) * power.increment, 0.0f, 1.0f);
+            }
+        }
     };
     struct Operation
     {
@@ -201,6 +315,8 @@ class VirtualGraph final
         std::vector<WjnNodeMidiOutputV1> midiOutputs;
         std::vector<std::size_t> midiInputSlots;
         std::vector<std::size_t> midiOutputSlots;
+        std::vector<std::size_t> monitorBefore;
+        std::vector<std::size_t> monitorAfter;
     };
     struct State
     {
@@ -209,6 +325,69 @@ class VirtualGraph final
         std::vector<Buffer> buffers;
         std::vector<Operation> operations;
         std::vector<std::size_t> schedule;
+        std::vector<std::size_t> portOwners;
+        std::vector<std::vector<std::size_t>> successors;
+        std::vector<bool> hasInput, hasOutput;
+        static_assert(std::atomic<float>::is_always_lock_free);
+        std::unique_ptr<std::atomic<float>[]> peaks;
+
+        float gainStep{};
+        std::vector<Power *> power;
+
+        // Rewiring a different device must not forget an outstanding Note On.
+        // Only transfer the ledger for the same port and exact runtime instance.
+        void retainHeldNotes(State &old)
+        {
+            for (const auto &[id, index] : portSlots)
+            {
+                auto &buffer = buffers[index];
+                if (!buffer.held)
+                    continue;
+                const auto previous = old.portSlots.find(id);
+                if (previous == old.portSlots.end())
+                    continue;
+                const auto slot = previous->second;
+                if (operations[portOwners[index]].processor.power !=
+                        old.operations[old.portOwners[slot]].processor.power ||
+                    !old.buffers[slot].held)
+                    continue;
+                buffer.held.swap(old.buffers[slot].held);
+                buffer.releasing = old.buffers[slot].releasing;
+            }
+        }
+
+        void publish(std::size_t index, uint32_t frames, const Power *device, bool ramp) noexcept
+        {
+            auto &buffer = buffers[index];
+            const bool forwarding = device && buffer.held && !buffer.releasing && !device->silent;
+            if (device)
+                buffer.applyPower(*device, frames, ramp);
+            // Share a normalized note velocity with the rack indicators and fans.
+            // Control events keep activity visible without lighting a velocity meter.
+            float peak = 0.0f;
+            if (buffer.output.eventCount)
+            {
+                uint8_t velocity = buffer.midiVelocity ? 0 : 1;
+                for (uint32_t i = 0; i < buffer.output.eventCount; ++i)
+                {
+                    const auto &event = buffer.output.events[i];
+                    if (forwarding && event.data)
+                        buffer.held->track({event.data, event.size});
+                    if (event.size == 3 && event.data && (event.data[0] & 0xf0) == 0x90 &&
+                        event.data[2] <= 127)
+                        velocity = std::max(velocity, event.data[2]);
+                }
+                peak = float(velocity) / 127.0f;
+            }
+            for (const auto *channel : buffer.channels)
+                for (uint32_t frame = 0; frame < frames; ++frame)
+                    peak = std::max(peak, std::abs(channel[frame]));
+            auto &value = peaks[index];
+            auto held = value.load(std::memory_order_relaxed);
+            while (held < peak && !value.compare_exchange_weak(held, peak, std::memory_order_relaxed))
+            {
+            }
+        }
 
         bool compile(const Topology &topology, uint32_t frames, std::string &error)
         {
@@ -221,6 +400,9 @@ class VirtualGraph final
                 return fail("Invalid virtual block capacity");
             }
             maxFrames = frames;
+            if (!std::isfinite(topology.sampleRate) || topology.sampleRate <= 0.0)
+                return fail("Invalid virtual sample rate");
+            gainStep = float(1.0 / std::max(1.0, topology.sampleRate * 0.005));
             std::map<std::string, std::size_t> owners;
             for (const auto &processor : topology.processors)
             {
@@ -233,7 +415,10 @@ class VirtualGraph final
                 operations.push_back({processor});
             }
             buffers.resize(topology.ports.size());
-            std::vector<std::size_t> portOwners;
+            peaks = std::make_unique<std::atomic<float>[]>(topology.ports.size());
+            portOwners.reserve(topology.ports.size());
+            hasInput.resize(topology.ports.size());
+            hasOutput.resize(topology.ports.size());
             for (std::size_t index = 0; index < topology.ports.size(); ++index)
             {
                 const auto &port = topology.ports[index];
@@ -252,6 +437,7 @@ class VirtualGraph final
                 {
                     owner = owners.emplace(ownerId, operations.size()).first;
                     operations.emplace_back();
+                    operations.back().processor.power = port.power;
                 }
                 if (owner == owners.end())
                 {
@@ -259,6 +445,12 @@ class VirtualGraph final
                 }
                 portOwners.push_back(owner->second);
                 auto &buffer = buffers[index];
+                buffer.midiVelocity = port.midiVelocity;
+                peaks[index].store(-1.0f, std::memory_order_relaxed);
+                auto &monitor = port.junction || port.direction == WJN_NODE_PORT_INPUT
+                                    ? operations[owner->second].monitorBefore
+                                    : operations[owner->second].monitorAfter;
+                monitor.push_back(index);
                 if (port.type == WJN_NODE_PORT_AUDIO)
                 {
                     buffer.samples.resize(static_cast<std::size_t>(frames) * port.channels);
@@ -269,6 +461,8 @@ class VirtualGraph final
                 }
                 else
                 {
+                    if (operations[owner->second].processor.power)
+                        buffer.held = std::make_unique<Common::ControlDeck::Midi>();
                     buffer.events.resize(midiEvents);
                     buffer.bytes.resize(midiBytes);
                     buffer.output = {port.apiId,
@@ -303,7 +497,12 @@ class VirtualGraph final
                     operation.midiOutputSlots.push_back(index);
                 }
             }
-            std::vector<std::vector<std::size_t>> successors(operations.size());
+            for (const auto &operation : operations)
+                if (auto *device = operation.processor.power.get())
+                    power.push_back(device);
+            std::sort(power.begin(), power.end(), std::less<Power *>{});
+            power.erase(std::unique(power.begin(), power.end()), power.end());
+            successors.resize(operations.size());
             std::vector<std::size_t> incoming(operations.size());
             for (const auto &route : topology.routes)
             {
@@ -323,6 +522,8 @@ class VirtualGraph final
                 }
                 const auto fromOwner = portOwners[source->second],
                            toOwner = portOwners[destination->second];
+                hasOutput[source->second] = true;
+                hasInput[destination->second] = true;
                 successors[fromOwner].push_back(toOwner);
                 ++incoming[toOwner];
                 operations[toOwner].incoming.emplace_back(source->second, destination->second);

@@ -5,7 +5,7 @@
   "language": "ja-JP",
   "domains": {
     "signalSwitch.midi": {
-      "name": "Signal Switch MIDI"
+      "name": "信号スイッチ MIDI"
     }
   }
 }

@@ -5,7 +5,7 @@
   "language": "ja-JP",
   "domains": {
     "signalSwitch.polar-stereo": {
-      "name": "極座標エネルギー stereo",
+      "name": "極座標エネルギー ステレオ",
       "analysisCombined": "総合表示",
       "analysisSeparate": "チャンネル別",
       "analysisLinear": "線形周波数",

@@ -13,6 +13,7 @@
  *
  * SPDX-License-Identifier: AGPL-3.0-only
  */
+#include <WinJACKNexus/UI/Controls.hpp>
 #include <WinJACKNexus/UI/LocalizedText.hpp>
 #include <WinJACKNexus/UI/MetricStatisticsWidget.hpp>
 
@@ -166,6 +167,7 @@ void MetricStatisticsWidget::paintEvent(QPaintEvent *)
         painter.setPen(QPen(border, 1.0));
         painter.setBrush(panelRaised);
         painter.drawRect(bounds);
+        Controls::drawDisplayFinish(painter, bounds);
         painter.fillRect(QRect(bounds.left(), bounds.top(), 3, bounds.height()), accentColor);
 
         const auto contentBounds = bounds.adjusted(10, 6, -8, -6);

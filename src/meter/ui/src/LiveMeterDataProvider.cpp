@@ -18,11 +18,10 @@
 
 #include <WinJACKNexus/Common/MeterLoudnessPresetCatalog.hpp>
 #include <WinJACKNexus/Common/MeterCustomLoudnessPresets.hpp>
+#include <WinJACKNexus/Common/MeterLogDirectory.hpp>
 #include <WinJACKNexus/Common/MeterProbeRegistry.hpp>
 
 #include <QDateTime>
-#include <QDir>
-#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSettings>
@@ -40,14 +39,6 @@ namespace
 
 constexpr std::size_t maximumHistoryPointCount = 6000;
 constexpr std::uint64_t historySampleRate = 10;
-
-QString normalizedLogRootDirectory(const QString &path)
-{
-    const auto trimmed = path.trimmed();
-    if (trimmed.isEmpty())
-        return {};
-    return QDir::fromNativeSeparators(QDir::cleanPath(QFileInfo(trimmed).absoluteFilePath()));
-}
 
 bool isValidSilenceThreshold(float value)
 {
@@ -158,7 +149,8 @@ LiveMeterDataProvider::~LiveMeterDataProvider() = default;
 
 MeterGlobalSettingsView LiveMeterDataProvider::loadGlobalSettings()
 {
-    QSettings settings(QStringLiteral("WinJACKNexus"), QStringLiteral("Meterbridge"));
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("WinJACKNexus"),
+                       QStringLiteral("Meterbridge"));
     MeterGlobalSettingsView result;
     result.defaultPresetId =
         settings.value(QStringLiteral("defaultPresetId"), result.defaultPresetId)
@@ -179,18 +171,19 @@ MeterGlobalSettingsView LiveMeterDataProvider::loadGlobalSettings()
     if (isValidSilenceDuration(duration))
         result.silenceDurationSeconds = duration;
 
-    result.logRootDirectory = normalizedLogRootDirectory(
-        settings.value(QStringLiteral("logRootDirectory"), result.logRootDirectory).toString());
+    result.logRootDirectory =
+        Common::meterLogDirectory(settings.value(QStringLiteral("logRootDirectory")).toString());
     return result;
 }
 
 void LiveMeterDataProvider::saveGlobalSettings(const MeterGlobalSettingsView &settings)
 {
-    QSettings storage(QStringLiteral("WinJACKNexus"), QStringLiteral("Meterbridge"));
+    QSettings storage(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("WinJACKNexus"),
+                      QStringLiteral("Meterbridge"));
     storage.setValue(QStringLiteral("defaultPresetId"), settings.defaultPresetId);
     storage.setValue(QStringLiteral("silenceThresholdDbfs"), settings.silenceThresholdDbfs);
     storage.setValue(QStringLiteral("silenceDurationSeconds"), settings.silenceDurationSeconds);
-    storage.setValue(QStringLiteral("logRootDirectory"), settings.logRootDirectory);
+    Common::saveMeterLogDirectory(storage, settings.logRootDirectory);
 }
 
 void LiveMeterDataProvider::reloadGlobalSettings()
@@ -514,7 +507,7 @@ bool LiveMeterDataProvider::dispatchGlobalSetting(const MeterViewCommand &comman
         updated.silenceDurationSeconds = *command.numericValue;
         break;
     case MeterViewCommandType::setGlobalLogRootDirectory:
-        updated.logRootDirectory = normalizedLogRootDirectory(command.textValue);
+        updated.logRootDirectory = Common::meterLogDirectory(command.textValue);
         break;
     default:
         return false;

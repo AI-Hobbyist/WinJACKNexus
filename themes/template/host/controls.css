@@ -1,0 +1,57 @@
+/* Shared hardware finish. Components without opt-in retain the digital style. */
+:root {
+  /* Upper bevel and highlights (color) */
+  --wjn-theme-controls-edge-light: rgba(255,255,255,0.31);
+  /* Lower bevel and recessed shadows (color) */
+  --wjn-theme-controls-edge-shadow: rgba(0,0,0,0.51);
+  /* Bevel width (position) */
+  --wjn-theme-controls-edge-width: 1px;
+  /* Raised control edge offset (position) */
+  --wjn-theme-controls-relief-depth: 1.5px;
+  /* Light on raised surfaces (color) */
+  --wjn-theme-controls-surface-light: rgba(255,255,255,0.09);
+  /* Shadow on raised surfaces (color) */
+  --wjn-theme-controls-surface-shadow: rgba(0,0,0,0.22);
+  /* Recessed control and display frame (color) */
+  --wjn-theme-controls-well: var(--wjn-theme-global-surface-window);
+  /* Machined control surface (color) */
+  --wjn-theme-controls-brushed-metal: var(--wjn-theme-global-surface-raised);
+  /* Dial housing (color) */
+  --wjn-theme-controls-dial-bezel: var(--wjn-theme-global-border-normal);
+  /* Dial cap (color) */
+  --wjn-theme-controls-dial-face: var(--wjn-theme-global-surface-raised);
+  /* Dial value line (color) */
+  --wjn-theme-controls-dial-index: var(--wjn-theme-global-text-primary);
+  /* Dial value line width (position) */
+  --wjn-theme-controls-dial-index-width: 2px;
+  /* Dial value arc width (position) */
+  --wjn-theme-controls-dial-arc-width: 2.5px;
+  /* Distance between dial ridges (position) */
+  --wjn-theme-controls-dial-ridge-spacing: 4px;
+  /* Fader grooves (color) */
+  --wjn-theme-controls-fader-grip: rgba(0,0,0,0.42);
+  /* Fader centre line (color) */
+  --wjn-theme-controls-fader-index: var(--wjn-theme-global-text-primary);
+  /* Toggle handle (color) */
+  --wjn-theme-controls-toggle-handle: var(--wjn-theme-global-text-primary);
+  /* Halo strength for active controls (opacity) */
+  --wjn-theme-controls-indicator-glow: 0.32;
+  /* Indicator lens reflection (color) */
+  --wjn-theme-controls-indicator-highlight: rgba(255,255,255,0.62);
+  /* Display glass reflection (color) */
+  --wjn-theme-controls-display-reflection: rgba(255,255,255,0.085);
+  /* Engraved label shadow (color) */
+  --wjn-theme-controls-label-shadow: rgba(0,0,0,0.48);
+  /* LED recess and gap (color) */
+  --wjn-theme-controls-led-trough: var(--wjn-theme-global-surface-window);
+  /* Height or width of each LED (position) */
+  --wjn-theme-controls-led-length: 3px;
+  /* LED separation (position) */
+  --wjn-theme-controls-led-gap: 1px;
+  /* Lit LED lens reflection (color) */
+  --wjn-theme-controls-led-highlight: rgba(255,255,255,0.22);
+  /* LED lens edge (color) */
+  --wjn-theme-controls-led-shadow: rgba(0,0,0,0.26);
+  /* Unlit segment opacity (opacity) */
+  --wjn-theme-controls-led-inactive-opacity: 0.72;
+}

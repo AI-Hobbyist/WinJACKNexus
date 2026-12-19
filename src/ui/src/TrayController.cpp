@@ -53,6 +53,8 @@ QString entryDisplayName(const TrayNodeGuiEntry &entry)
 }
 QString quickAccessStatus;
 QPointer<QMenu> quickAccessFileMenu;
+QPointer<QMenu> quickAccessRackMenu;
+QMetaObject::Connection quickAccessRackMenuDestroyed;
 QPointer<QMenu> quickAccessSwitchMenu;
 QMetaObject::Connection quickAccessFileMenuDestroyed;
 constexpr int quickAccessSideRegionWidth = 128;
@@ -124,6 +126,12 @@ class QuickAccessBar final : public QFrame
         meterbridgeButton_->setText(hostText("view.meterbridge", "Meter bridge"));
         meterbridgeButton_->setToolTip(hostText("quick.meterbridge.help", "Open meter bridge"));
         layout->addWidget(meterbridgeButton_);
+
+        rackButton_ = new Controls::IconActionButton(this);
+        rackButton_->setObjectName(QStringLiteral("quickAccessRackButton"));
+        rackButton_->setPopupMode(QToolButton::InstantPopup);
+        layout->addWidget(rackButton_);
+        setRackMenu(quickAccessRackMenu);
 
         switchButton_ = new Controls::IconActionButton(this);
         switchButton_->setObjectName(QStringLiteral("quickAccessControlDeckButton"));
@@ -300,6 +308,24 @@ class QuickAccessBar final : public QFrame
     {
         fileButton_->setMenu(menu);
         fileButton_->setEnabled(menu != nullptr);
+    }
+
+    void setRackMenu(QMenu *menu)
+    {
+        disconnect(rackMenuChanged_);
+        rackButton_->setMenu(menu);
+        rackButton_->setVisible(menu != nullptr);
+        if (menu)
+        {
+            const auto updateTitle = [this, menu] {
+                rackButton_->setText(menu->title());
+                rackButton_->setToolTip(menu->title());
+                rackButton_->setAccessibleName(menu->title());
+                recenterAfterLayout();
+            };
+            rackMenuChanged_ = connect(menu->menuAction(), &QAction::changed, this, updateTitle);
+            updateTitle();
+        }
     }
 
     void setEntries(const std::vector<TrayNodeGuiEntry> &entries)
@@ -629,6 +655,8 @@ class QuickAccessBar final : public QFrame
     QHBoxLayout *contentLayout_ = nullptr;
     QToolButton *patchbayButton_ = nullptr;
     QToolButton *meterbridgeButton_ = nullptr;
+    QToolButton *rackButton_ = nullptr;
+    QMetaObject::Connection rackMenuChanged_;
     QToolButton *switchButton_ = nullptr;
     QMetaObject::Connection switchMenuChanged_;
     QToolButton *mixerButton_ = nullptr;
@@ -955,6 +983,7 @@ void TrayController::rebuildQuickAccessBar()
     impl_->quickAccessBar->setSwitchMenu(quickAccessSwitchMenu);
     impl_->quickAccessBar->setThemeMenu(impl_->quickAccessThemeMenu);
     impl_->quickAccessBar->setFileMenu(quickAccessFileMenu);
+    impl_->quickAccessBar->setRackMenu(quickAccessRackMenu);
     impl_->quickAccessBar->setSettingsAction(impl_->settingsAction);
     impl_->quickAccessBar->setStatus(quickAccessStatus);
     impl_->quickAccessBar->setEntries(nodeGuiEntries);
@@ -1023,6 +1052,18 @@ void TrayController::setQuickAccessFileMenu(QMenu *menu)
     for (auto *controller : trayControllers)
         if (controller->impl_->quickAccessBar)
             controller->impl_->quickAccessBar->setFileMenu(menu);
+}
+
+void TrayController::setQuickAccessRackMenu(QMenu *menu)
+{
+    QObject::disconnect(quickAccessRackMenuDestroyed);
+    quickAccessRackMenu = menu;
+    if (menu)
+        quickAccessRackMenuDestroyed =
+            QObject::connect(menu, &QObject::destroyed, [] { setQuickAccessRackMenu(nullptr); });
+    for (auto *controller : trayControllers)
+        if (controller->impl_->quickAccessBar)
+            controller->impl_->quickAccessBar->setRackMenu(menu);
 }
 
 void TrayController::setThemeLoadingProgress(int percent)

@@ -5,7 +5,7 @@
   "language": "ja-JP",
   "domains": {
     "signalSwitch.spectrogram-mono": {
-      "name": "スペクトログラム mono",
+      "name": "スペクトログラム モノラル",
       "analysisCombined": "総合表示",
       "analysisSeparate": "チャンネル別",
       "analysisLinear": "線形周波数",

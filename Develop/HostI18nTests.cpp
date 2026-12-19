@@ -64,6 +64,7 @@ void checkBoundText(QObject &root)
         }
 }
 }
+#include "Node/RackSettingsChecks.inc"
 int main(int argc, char **argv)
 {
     static_assert(sizeof(Controls::DialogButtonBar) == sizeof(QDialogButtonBox),
@@ -139,7 +140,20 @@ int main(int argc, char **argv)
     if (!child)
         std::printf("SYSTEM_FONT %s\n", systemFont.family().toUtf8().constData());
     ThemeManagementDialog themes(core);
+    const bool csvCheck = arguments.contains("--csv-root") && arguments.size() >= 4;
+    const auto customRoot = isolated.filePath(QStringLiteral("自定义 CSV"));
+    if (csvCheck)
+    {
+        QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "WinJACKNexus", "Meterbridge");
+        settings.setValue("logRootDirectory", customRoot);
+    }
     GlobalSettingsDialog global(themes);
+    if (csvCheck)
+        return csvDirectoryCheck(app, host, global, arguments.at(2), customRoot);
+    if (arguments.contains(QStringLiteral("--rack-fan")) && arguments.size() >= 4)
+        return rackSettingsCheck(app, host, global, arguments.at(2));
+    if (arguments.contains(QStringLiteral("--rack-sfx")) && arguments.size() >= 4)
+        return rackSoundSettingsCheck(app, host, global, arguments.at(2));
     JackServerSettingsDialog jack(nullptr, true);
     QFileDialog directory;
     configureDirectoryDialog(directory, "jack.chooseDirectory",

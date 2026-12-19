@@ -1,0 +1,744 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+bool RackWindow::reveal(const Endpoint &endpoint)
+{
+    const auto key = endpoint;
+    setRear(true);
+    d->synchronize();
+    auto found = d->jacks.find(key);
+    if (found == d->jacks.end())
+        return false;
+    const auto jack = found->second;
+    d->select(jack.owner.context);
+    const int x = d->x(d->currentIndex);
+    if (x < 0 || x + d->width > width())
+        d->horizontal->setValue(d->currentIndex * d->stride());
+    found = d->jacks.find(key);
+    if (found == d->jacks.end())
+        return false;
+    if (!found->second.visible)
+    {
+        const auto &column = d->columns.at(jack.owner.context);
+        const bool io = jack.owner.device == "@io";
+        auto *bar = io ? column.io : column.vertical;
+        const int target = (io ? column.boundary : column.content).center().y();
+        bar->setValue(bar->value() + found->second.center.y() - target);
+    }
+    d->rebuildWires();
+    update();
+    return socketCenter(key).has_value();
+}
+
+void RackWindow::Impl::focusSocket(const Endpoint &endpoint)
+{
+    const auto key = endpoint;
+    if (!q->reveal(key))
+        return;
+    q->setFocus(Qt::OtherFocusReason);
+    focused = key;
+    selected.reset();
+    const auto text = explain(key);
+    q->setAccessibleDescription(text);
+    notify(text);
+    if (drag && drag->keyboard)
+    {
+        pointer = jacks.at(key).center;
+        updatePreview();
+    }
+}
+
+void RackWindow::Impl::cancel()
+{
+    if (moving && QWidget::mouseGrabber() == q)
+        q->releaseMouse();
+    moving.reset();
+    moveIndex = -1;
+    insertion = {};
+    drag.reset();
+    panDistance = 0;
+    over.reset();
+    hot.reset();
+    draggingPin.reset();
+    endGesture();
+    q->unsetCursor();
+    geometryChanged = true;
+    q->update();
+}
+
+std::optional<Endpoint> RackWindow::Impl::atSocket(QPoint pos) const
+{
+    if (!rear || !viewport().contains(pos))
+        return {};
+    if (std::any_of(markers.begin(), markers.end(),
+                    [pos](const auto &marker) { return marker.rect.contains(pos); }))
+        return {};
+    double nearest = std::max(style.socketRadius + 2.0, style.hitWidth / 2.0);
+    std::optional<Endpoint> result;
+    for (const auto &[key, jack] : jacks)
+    {
+        if (!jack.visible || !jack.viewport.contains(pos))
+            continue;
+        const auto distance = QLineF(pos, jack.center).length();
+        if (distance <= nearest)
+        {
+            nearest = distance;
+            result = key;
+        }
+    }
+    if (result)
+        return result;
+    // The flexible sleeve, not just the circular head, can be grabbed.
+    for (const auto &[id, lead] : leads)
+    {
+        if (!lead.visible)
+            continue;
+        for (bool source : {true, false})
+        {
+            const auto &end = source ? lead.from : lead.to;
+            if (!end.plugged)
+                continue;
+            const auto v = QPointF(pos) - end.center;
+            const auto projection = QPointF::dotProduct(v, end.direction);
+            if (projection >= 0 && projection <= style.bootLength + style.plugRadius * 0.5 &&
+                Cable::length(v - end.direction * projection) < style.plugRadius * 0.8)
+                return source ? id.first : id.second;
+        }
+    }
+    return {};
+}
+
+std::optional<WireId> RackWindow::Impl::atWire(QPoint pos) const
+{
+    if (!rear || !viewport().contains(pos))
+        return {};
+    // A wider grab margin must never capture a neighbouring visible wire.
+    // Resolve actual overlaps in the same order in which drawWires composites them.
+    const QPointF cursor = QPointF(pos) + QPointF(0.5, 0.5);
+    const auto body = style.cableWidth * style.cableWidth * 0.25;
+    std::optional<WireId> candidate;
+    qreal nearest = std::numeric_limits<qreal>::infinity();
+    int layer = -1;
+    for (const auto &[id, lead] : leads)
+    {
+        if (!lead.visible)
+            continue;
+        const qreal distance = lead.cable.hitDistanceSquared(cursor);
+        if (!std::isfinite(distance))
+            continue;
+        const int order = selected == id ? 3 : hot == id ? 2 : lead.cable.moving() ? 1 : 0;
+        if (distance <= body ? nearest > body || order >= layer : distance < nearest)
+        {
+            nearest = distance;
+            layer = order;
+            candidate = id;
+        }
+    }
+    return candidate;
+}
+
+bool RackWindow::Impl::emptySpace(QPoint pos) const
+{
+    if (!viewport().contains(pos) || q->childAt(pos) || atSocket(pos) || atWire(pos))
+        return false;
+    for (const auto &marker : markers)
+        if (marker.rect.contains(pos))
+            return false;
+    for (const auto &[context, column] : columns)
+        if (column.content.adjusted(style.railWidth, 0, -style.railWidth, 0).contains(pos) &&
+            pos.y() >= column.occupied)
+            return true;
+    return false;
+}
+
+std::optional<Wire> RackWindow::Impl::pair(const Endpoint &a, const Endpoint &b) const
+{
+    const auto *port = session->socket(a);
+    if (!port || a == b)
+        return {};
+    const Wire edge = port->output ? Wire{a, b} : Wire{b, a};
+    if (!session->canConnect(edge.source, edge.target))
+        return {};
+    return edge;
+}
+
+QString RackWindow::Impl::reject(const Endpoint &a, const Endpoint &b) const
+{
+    const auto *from = session->socket(a);
+    const auto *to = session->socket(b);
+    if (!from || !to || !from->online || !to->online)
+        return rackText("rack.inactivePort", "Port unavailable");
+    if (a.context != b.context)
+        return rackText("rack.scope", "Use the matching EXT and internal ports at each cabinet boundary.");
+    if (from->output == to->output || from->kind != to->kind)
+        return rackText("rack.direction", "Choose an input and output of the same signal type.");
+    if (session->connection(a) || session->connection(b))
+        return rackText("rack.occupied", "Jack occupied. Disconnect it first or add a splitter.");
+    return rackText("rack.feedback", "This route would create feedback or is unavailable.");
+}
+
+QString RackWindow::Impl::explain(const Endpoint &key) const
+{
+    const auto *socket = session->socket(key);
+    auto text = session->describe(key);
+    if (socket)
+    {
+        const auto it = jacks.find(key);
+        if (it != jacks.end() && it->second.owner.device == "@io")
+        {
+            const bool local = it->second.owner.context == key.context;
+            text += "  ·  " + QString(local ? (socket->output ? "SEND" : "RETURN")
+                                            : (socket->output ? "EXT-OUT" : "EXT-IN"));
+        }
+        text += "  ·  " +
+                (socket->kind == Core::PortKind::midi ? QStringLiteral("MIDI ")
+                                                      : rackText("rack.audio", "Audio") + " ") +
+                directionLabel(socket->output);
+        if (!socket->online)
+            text += "  ·  " + rackText("rack.inactivePort", "Port unavailable");
+        if (it != jacks.end() && it->second.muted)
+            text += "  ·  " + rackText("rack.muted", "Muted");
+    }
+    if (session->conflict(key))
+        text += "  ·  " +
+                rackText("rack.conflict", "Multiple external connections. Choose one cable in the menu.");
+    else if (const auto *wire = session->connection(key))
+        text += wire->source == key ? "  →  " + session->describe(wire->target)
+                                    : "  ←  " + session->describe(wire->source);
+    return text;
+}
+
+void RackWindow::Impl::submit(const Wire &edge, bool connect)
+{
+    const auto wire = edge;
+    const bool applied = session && session->patch(wire, connect);
+    cancel();
+    synchronize();
+    if (!applied)
+        notify(rackText("rack.patchRejected",
+                        "The graph rejected the change. Connections have been refreshed."));
+    else
+    {
+        selected = connect ? std::optional(identityOf(wire)) : std::nullopt;
+        UI::playRackSound(connect ? UI::RackSound::connectCable : UI::RackSound::disconnectCable);
+        notify(connect ? rackText("rack.patched", "Connected") : rackText("rack.unpatched", "Disconnected"));
+    }
+}
+
+void RackWindow::Impl::history(bool redo)
+{
+    cancel();
+    if (!session || !session->undo(redo))
+        notify(rackText("rack.historyUnavailable", "No cable edit can be applied to the current ports."));
+    else
+    {
+        synchronize();
+        notify(redo ? rackText("rack.redone", "Cable edit redone")
+                    : rackText("rack.undone", "Cable edit undone"));
+    }
+}
+
+void RackWindow::Impl::rotate(const Endpoint &key, std::optional<int> angle)
+{
+    const auto it = jacks.find(key);
+    if (it == jacks.end() || !session->connection(key))
+        return;
+    const auto owner = it->second.owner;
+    const auto *device = session->device(owner.context, owner.device);
+    if (!device)
+        return;
+    auto layout = device->layout;
+    const auto id = plugKey(key, owner);
+    if (angle)
+        layout.plugAngles[id] = (*angle % 360 + 360) % 360;
+    else
+        layout.plugAngles.erase(id);
+    session->setLayout(owner.context, owner.device, layout);
+    synchronize();
+}
+
+void RackWindow::Impl::updatePreview()
+{
+    if (!drag || !drag->moved)
+        return;
+    const auto it = jacks.find(drag->anchor);
+    if (it == jacks.end())
+    {
+        cancel();
+        return;
+    }
+    if (drag->angle)
+    {
+        drag->angle = plugAngle(pointer - it->second.center);
+        geometryChanged = true;
+        rebuildWires();
+        return;
+    }
+    over = atSocket(pointer);
+    drag->candidate.reset();
+    drag->mayDisconnect = false;
+    QPointF anchor = it->second.center;
+    if (drag->existing)
+    {
+        const auto id = identityOf(*drag->existing);
+        const auto original = leads.find(id);
+        if (original == leads.end())
+        {
+            cancel();
+            return;
+        }
+        const bool pullingSource = drag->anchor == id.first;
+        drag->from = pullingSource ? original->second.to : original->second.from;
+        drag->mayDisconnect = emptySpace(pointer);
+        if (drag->mayDisconnect)
+            notify(rackText("rack.releaseDisconnect", "Release to disconnect"));
+        else
+            notify(
+                rackText("rack.keep", "Release on empty cabinet space to disconnect. Esc keeps the cable."));
+    }
+    else
+    {
+        if (drag->checkedRevision != revision)
+        {
+            drag->compatible.clear();
+            for (const auto &end : socketOrder)
+                if (pair(drag->anchor, end))
+                    drag->compatible.insert(end);
+            drag->checkedRevision = revision;
+        }
+        if (over && over != drag->anchor)
+        {
+            drag->candidate = pair(drag->anchor, *over);
+            if (!drag->candidate)
+                notify(reject(drag->anchor, *over));
+            else
+                notify(session->describe(drag->candidate->source) + "  →  " +
+                       session->describe(drag->candidate->target));
+        }
+        else
+            notify(rackText("rack.choosePort", "Choose a free compatible jack. Esc cancels."));
+        if (!it->second.visible)
+        {
+            anchor.setX(std::clamp(anchor.x(), 0.0, double(q->width())));
+            anchor.setY(std::clamp(anchor.y(), double(top()), double(bottom())));
+        }
+        drag->from = terminal(drag->anchor, anchor, pointer, it->second.visible);
+    }
+    const QPointF end = drag->candidate ? QPointF(jacks.at(*over).center) : QPointF(pointer);
+    drag->to = terminal(drag->candidate ? *over : Endpoint{}, end, drag->from.center, true);
+    drag->preview.attach(drag->from.sleeve, drag->to.sleeve, drag->from.direction, drag->to.direction,
+                         it->second.index % 4, style.hitWidth, bottom());
+    q->update();
+}
+
+void RackWindow::Impl::startMove(const Key &key, QPoint origin)
+{
+    cancel();
+    q->setFocus(Qt::MouseFocusReason);
+    moving = key;
+    select(key.context);
+    moveStart = pointer = origin;
+    q->setCursor(Qt::ClosedHandCursor);
+    q->grabMouse();
+}
+
+void RackWindow::Impl::updateMove(double seconds)
+{
+    insertion = {};
+    moveIndex = -1;
+    const auto found = columns.find(moving->context);
+    if (found == columns.end() || !found->second.content.contains(pointer) ||
+        (pointer - moveStart).manhattanLength() < QApplication::startDragDistance())
+        return;
+    const auto area = found->second.content;
+    auto *bar = found->second.vertical;
+    const int direction = pointer.y() < area.top() + 18 ? -1 : pointer.y() > area.bottom() - 18 ? 1 : 0;
+    if (seconds > 0 && direction && bar->maximum())
+    {
+        panDistance += seconds * 510;
+        const int pixels = int(panDistance);
+        panDistance -= pixels;
+        bar->setValue(bar->value() + direction * pixels);
+    }
+    // All continuation strips move with their device. The insertion index is
+    // measured after removing that one device from the visible order.
+    int index = 0;
+    int line = area.top() - bar->value();
+    for (const auto &strip : strips)
+    {
+        if (strip.key.context != moving->context || strip.io() || strip.segment || strip.key == *moving)
+            continue;
+        const int height = deviceHeight(*strip.device, strip.segments, rear);
+        line = strip.rect.top();
+        if (pointer.y() < line + height / 2)
+            break;
+        line += height;
+        ++index;
+    }
+    moveIndex = index;
+    insertion = QRect(area.x() + style.railWidth, line - Style::gutter / 2,
+                      area.width() - 2 * style.railWidth, Style::gutter)
+                    .intersected(area);
+}
+
+bool RackWindow::Impl::press(QMouseEvent *event)
+{
+    if (!session || event->button() != Qt::LeftButton)
+        return false;
+    if (drag)
+        cancel();
+    synchronize();
+    pointer = event->pos();
+    if (rear)
+    {
+        rebuildWires();
+
+        for (const auto &marker : markers)
+        {
+            if (!marker.rect.contains(pointer))
+                continue;
+            const auto key = marker.key;
+            if (marker.graph && session->showGraph)
+                session->showGraph(key.context, {});
+            else
+                focusSocket(key);
+            return true;
+        }
+    }
+    if (!rear || (!atSocket(pointer) && !atWire(pointer)))
+        for (const auto &strip : strips)
+            if (!strip.io() && !strip.segment && strip.clip.contains(pointer) &&
+                QRect(strip.rect.x(), strip.rect.top(), strip.rect.width(), 40).contains(pointer))
+            {
+                startMove(strip.key, pointer);
+                return true;
+            }
+    if (!rear)
+        return false;
+    q->setFocus(Qt::MouseFocusReason);
+    focused = atSocket(pointer);
+    selected.reset();
+    if (focused)
+    {
+        const auto *port = session->socket(*focused);
+        const auto *wire = session->connection(*focused);
+        notify(explain(*focused));
+        if (session->conflict(*focused) || (!wire && (!port || !port->online)))
+            return true;
+        drag.emplace();
+        drag->anchor = *focused;
+        drag->start = pointer;
+        if (wire)
+        {
+            selected = identityOf(*wire);
+            drag->existing = *wire;
+            if (event->modifiers().testFlag(Qt::AltModifier))
+            {
+                const auto &lead = leads.at(*selected);
+                drag->angle = plugAngle((wire->source == *focused ? lead.from : lead.to).direction);
+            }
+        }
+        q->setCursor(Qt::ClosedHandCursor);
+    }
+    else
+    {
+        selected = atWire(pointer);
+        if (selected)
+            notify(session->describe(selected->first) + "  →  " + session->describe(selected->second));
+    }
+    q->update();
+    return selected.has_value() || focused.has_value();
+}
+
+bool RackWindow::Impl::move(QMouseEvent *event)
+{
+    pointer = event->pos();
+    if (moving)
+    {
+        updateMove();
+        q->update();
+        return true;
+    }
+    if (!rear || !session)
+        return false;
+    rebuildWires();
+    if (drag && !drag->keyboard)
+    {
+        if (!drag->moved && (pointer - drag->start).manhattanLength() < QApplication::startDragDistance())
+            return true;
+        drag->moved = true;
+        updatePreview();
+        return true;
+    }
+    if (!drag)
+    {
+        over = atSocket(pointer);
+        hot = atWire(pointer);
+        if (over)
+            if (const auto *wire = session->connection(*over))
+                hot = identityOf(*wire);
+        if (over || hot)
+            q->setCursor(over ? Qt::OpenHandCursor : Qt::PointingHandCursor);
+        else
+            q->unsetCursor();
+        q->update();
+    }
+    return over.has_value() || hot.has_value();
+}
+
+bool RackWindow::Impl::release(QMouseEvent *event)
+{
+    if (event->button() != Qt::LeftButton || !session)
+        return false;
+    if (moving)
+    {
+        pointer = event->pos();
+        updateMove();
+        const auto key = *moving;
+        const int target = moveIndex;
+        cancel();
+        if (target >= 0)
+            session->moveDevice(key.context, key.device, target);
+        return true;
+    }
+    if (!drag || drag->keyboard)
+        return false;
+    const bool hinted = drag->mayDisconnect;
+    pointer = event->pos();
+    updatePreview();
+    if (!drag)
+        return true;
+    const auto key = drag->anchor;
+    const auto angle = drag->angle;
+    const auto previous = drag->existing;
+    const auto next = drag->candidate;
+    const bool moved = drag->moved && viewport().contains(pointer);
+    const bool disconnect = moved && hinted && drag->mayDisconnect;
+    cancel();
+    if (moved && angle)
+        rotate(key, angle);
+    else if (disconnect && previous)
+        submit(*previous, false);
+    else if (moved && next && !previous)
+        submit(*next, true);
+    else if (moved && previous)
+        notify(rackText("rack.kept", "Cable retained"));
+    return true;
+}
+
+bool RackWindow::Impl::key(QKeyEvent *event)
+{
+    if (!session)
+        return false;
+    const auto code = event->key();
+    if (code == Qt::Key_Escape && (moving || drag || focused || selected))
+    {
+        cancel();
+        focused.reset();
+        selected.reset();
+        status.clear();
+        return true;
+    }
+    if (event->matches(QKeySequence::Undo) || event->matches(QKeySequence::Redo))
+    {
+        history(event->matches(QKeySequence::Redo));
+        return true;
+    }
+    if (!rear || socketOrder.empty())
+        return false;
+    if (code == Qt::Key_Tab || code == Qt::Key_Backtab || code == Qt::Key_Left || code == Qt::Key_Right ||
+        code == Qt::Key_Down || code == Qt::Key_Up)
+    {
+        const bool previous = code == Qt::Key_Backtab || code == Qt::Key_Left || code == Qt::Key_Up ||
+                              event->modifiers().testFlag(Qt::ShiftModifier);
+        const auto found =
+            focused ? std::find(socketOrder.begin(), socketOrder.end(), *focused) : socketOrder.end();
+        const int count = int(socketOrder.size());
+        int index = found == socketOrder.end()
+                        ? (previous ? count - 1 : 0)
+                        : (int(found - socketOrder.begin()) + (previous ? -1 : 1) + count) % count;
+        auto port = socketOrder[index];
+        if (drag && drag->keyboard)
+        {
+            for (int i = 0; i < count && !pair(drag->anchor, port); ++i)
+            {
+                index = (index + (previous ? -1 : 1) + count) % count;
+                port = socketOrder[index];
+            }
+        }
+        focusSocket(port);
+        return true;
+    }
+    if (code == Qt::Key_Delete || code == Qt::Key_Backspace)
+    {
+        if (!drag && selected)
+            submit(Wire{selected->first, selected->second}, false);
+        else if (!drag && focused && !session->conflict(*focused))
+            if (const auto *edge = session->connection(*focused))
+                submit(*edge, false);
+        return true;
+    }
+    if (!focused || !jacks.contains(*focused))
+        return false;
+    if (code == Qt::Key_Return || code == Qt::Key_Enter || code == Qt::Key_Space)
+    {
+        if (drag && drag->keyboard)
+        {
+            if (auto edge = pair(drag->anchor, *focused))
+                submit(*edge, true);
+            else
+                notify(reject(drag->anchor, *focused));
+        }
+        else if (session->conflict(*focused))
+            notify(explain(*focused));
+        else if (const auto *edge = session->connection(*focused))
+        {
+            selected = identityOf(*edge);
+            notify(explain(*focused));
+        }
+        else if (const auto *port = session->socket(*focused); port && port->online)
+        {
+            drag.emplace();
+            drag->anchor = *focused;
+            drag->keyboard = true;
+            drag->moved = true;
+            pointer = jacks.at(*focused).center;
+            updatePreview();
+        }
+        return true;
+    }
+    return false;
+}
+
+bool RackWindow::Impl::context(QContextMenuEvent *event)
+{
+    if (!session)
+        return false;
+    synchronize();
+    rebuildWires();
+    const auto position = event->pos();
+    const auto socket = event->reason() == QContextMenuEvent::Keyboard ? focused : atSocket(position);
+    const auto cable = socket ? std::optional<WireId>{} : atWire(position);
+    if (socket || cable)
+    {
+        const auto key = socket ? *socket : cable->first;
+        const auto identity = generation;
+        QMenu menu(q);
+        menu.addAction(QString(explain(key)).replace("&", "&&"))->setEnabled(false);
+        menu.addSeparator();
+        bool connected = false;
+        for (const auto &wire : session->wires())
+        {
+            if (cable ? identityOf(wire) != *cable : wire.source != key && wire.target != key)
+                continue;
+            connected = true;
+            const auto peer = key == wire.source ? wire.target : wire.source;
+            auto *disconnect = menu.addAction(rackText("rack.disconnect", "Disconnect") + "   " +
+                                              QString(session->describe(peer)).replace("&", "&&"));
+            QObject::connect(disconnect, &QAction::triggered, q, [this, identity, wire] {
+                if (session && identity == generation)
+                    submit(wire, false);
+            });
+            if (jacks.contains(peer))
+            {
+                auto *locate = menu.addAction(rackText("rack.goPeer", "Go to the other end"));
+                QObject::connect(locate, &QAction::triggered, q, [this, identity, peer] {
+                    if (session && identity == generation)
+                        focusSocket(peer);
+                });
+            }
+        }
+        if (!connected)
+        {
+            auto *connect = menu.addMenu(rackText("rack.connectTo", "Connect to"));
+            for (const auto &target : socketOrder)
+                if (auto edge = pair(key, target))
+                {
+                    auto *choice = connect->addAction(QString(session->describe(target)).replace("&", "&&"));
+                    QObject::connect(choice, &QAction::triggered, q, [this, identity, wire = *edge] {
+                        if (session && identity == generation)
+                            submit(wire, true);
+                    });
+                }
+            connect->setEnabled(!connect->isEmpty());
+        }
+        else if (socket)
+        {
+            auto *angles = menu.addMenu(rackText("rack.rotate", "Rotate plug"));
+            const auto *edge = session->connection(key);
+            const auto &lead = leads.at(identityOf(*edge));
+            const int angle = plugAngle((key == edge->source ? lead.from : lead.to).direction);
+            for (int delta : {-90, -45, 45, 90, 180, 0})
+            {
+                auto *choice =
+                    angles->addAction(delta ? QStringLiteral("%1%2°").arg(delta > 0 ? "+" : "").arg(delta)
+                                            : rackText("rack.autoAngle", "Follow cable"));
+                QObject::connect(choice, &QAction::triggered, q, [this, identity, key, angle, delta] {
+                    if (session && identity == generation)
+                        rotate(key, delta ? std::optional(angle + delta) : std::nullopt);
+                });
+            }
+        }
+        menu.exec(event->reason() == QContextMenuEvent::Keyboard && jacks.contains(key)
+                      ? q->mapToGlobal(jacks.at(key).center)
+                      : event->globalPos());
+        return true;
+    }
+    for (const auto &strip : strips)
+    {
+        if (!strip.rect.intersected(strip.clip).contains(position))
+            continue;
+        const auto key = strip.key;
+        menu(key, event->globalPos());
+        return true;
+    }
+    for (const auto &[id, column] : columns)
+    {
+        if (!column.heading.united(column.content).contains(position))
+            continue;
+        const auto context = id;
+        select(context);
+        QMenu actions(q);
+        session->populateDeviceMenu(actions, context);
+        actions.addSeparator();
+        const auto *locate = actions.addAction(rackText("rack.graph", "Node graph"));
+        const auto *duplicate = actions.addAction(rackText("rack.newWindow", "Open in new window"));
+        auto *undo = actions.addAction(style.icon(Icon::undo), rackText("rack.undo", "Undo cable edit"));
+        auto *redo = actions.addAction(style.icon(Icon::redo), rackText("rack.redo", "Redo cable edit"));
+        const auto identity = generation;
+        const auto choice = actions.exec(event->globalPos());
+        if (!choice || !session || identity != generation)
+            return true;
+        if (choice == locate && session->showGraph)
+            session->showGraph(context, {});
+        if (choice == duplicate && session->openWindow)
+            session->openWindow(context, true);
+        if (choice == undo || choice == redo)
+            history(choice == redo);
+        return true;
+    }
+    return false;
+}
+
+bool RackWindow::Impl::tooltip(QHelpEvent *event)
+{
+    if (!session || drag)
+        return false;
+    QString text;
+    for (const auto &marker : markers)
+        if (marker.rect.contains(event->pos()))
+            text = session->describe(marker.key);
+    if (text.isEmpty())
+    {
+        if (auto port = atSocket(event->pos()))
+        {
+            text = explain(*port);
+            if (session->connection(*port))
+                text += "\n" + rackText("rack.altDrag", "Alt + drag to rotate the plug");
+        }
+        else if (auto wire = atWire(event->pos()))
+            text = session->describe(wire->first) + "\n→ " + session->describe(wire->second);
+    }
+    if (text.isEmpty())
+        return false;
+    QToolTip::showText(event->globalPos(), text.toHtmlEscaped().replace("\n", "<br>"), q);
+    return true;
+}

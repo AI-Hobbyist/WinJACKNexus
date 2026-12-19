@@ -5,7 +5,7 @@
   "language": "ko-KR",
   "domains": {
     "signalSwitch.spectrum-curve-mono": {
-      "name": "주파수 곡선 mono",
+      "name": "주파수 곡선 모노",
       "analysisCombined": "통합 모드",
       "analysisSeparate": "채널별 모드",
       "analysisLinear": "선형 주파수",

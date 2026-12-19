@@ -10,6 +10,7 @@
   "kind": "full",
   "namespaces": [
     "--wjn-theme-global-",
+    "--wjn-theme-controls-",
     "--wjn-theme-meter-bridge-",
     "--wjn-theme-mixer-",
     "--wjn-theme-mixer-overview-",
@@ -23,6 +24,7 @@
     "--wjn-theme-native-fx-parametric-eq-",
     "--wjn-theme-native-fx-reverb-",
     "--wjn-theme-patchbay-",
+    "--wjn-theme-module-winjacknexus-patchbay-",
     "--wjn-theme-sel-aux-",
     "--wjn-theme-sel-fx-",
     "--wjn-theme-sel-main-",

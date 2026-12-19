@@ -304,3 +304,19 @@ The mono peak meter exposes exactly one audio input: port ID 1, name `IN_MONO`, 
 Five plot kinds (`oscilloscope`, `spectrogram`, `polar`, `spectrum_bars`, `spectrum_curve`) and `loudness` each provide mono/stereo/5_1/7_1 modules. All are input-only measurement sinks. JACK and VIRT write to a bounded preallocated analysis capture; processing never waits for UI or CSV. Plot controls live in the public UI library. All mode/settings controls are in component context menus; exclusivity actions appear only for routing switches.
 
 Loudness modules aggregate the entire selected layout through common Meterbridge algorithms, with global silence reset and optional background CSV. Numeric/meter mode, preset ID, visible metric mask (default M/S/I/LRA/dBTP), analysis modes and CSV settings persist in node JSON. Display selection does not affect measurement or CSV. Detailed ownership, tokens and extension steps are in [Control Deck component guide](../../Docs/ControlDeck/组件开发指南.md); module callbacks, real-window menus and state round trips are covered by `src/control_deck/AnalysisTests.cpp`, runtime discovery/migration by `CategoryTests.cpp`.
+
+## 机架可选控制接口
+
+新增或修改节点时，参阅[机架前面板适配指南](Rack-Front-Panel.md)。其中列出各类节点的默认面板、参数映射、仪表、电源、公共外观、国际化及定向验证入口。
+
+节点 v4 的处理函数表不变。宿主按实例所在 DLL 可选解析 `extern "C" const char *wjn_rack_request(INode *, const char *json)`，仅在非实时控制线程调用。传入 UTF-8 JSON 对象，返回节点持有的 UTF-8 JSON 字符串，调用方在下一次请求前立即复制。缺少导出、空响应或缺少 `ok: true` 时禁止写入，保留节点图和可用的原编辑器。不同工程代次不得共用实例。VST 的协议详见 [VST 块协议](../Vst/Virtual-Processing.md)。
+
+### 分线器的可选机架接口
+
+`mod_signal_splitter`、`mod_signal_sum`、`mod_midi_splitter` 和 `mod_midi_sum` 均为 v4 双模式、每 DLL 一个节点。设置 schema 1 保存 type、channels、groups（永久 id 和 enabled）及 next。MIDI 每个端口是完整事件流，描述中 channels 为 0，配置中的组宽为 1。虚拟端口 ID 由永久组号、方向和声道语义决定，聚合端组号为 0。删除分支后不重用其 ID。
+
+- `wjn_rack_request(INode*, const char*)` 以 UTF-8 JSON 的 state 查询和 set 加 config 更新配置，答复包含 ok、config 与失败端点 failed。宿主按实例调用，复制结果后才可再次调用。只有控制线程可改变拓扑，虚拟处理前须暂停受影响的根图。只变更开关时实时侧从原子掩码取值。
+- 可选导出 `void wjn_bind_splitter_host(INode*, void*, const char* (*)(void*,const char*))` 仅用于独立编辑器向宿主请求 set 或 links。links 携带端口 id，返回 peers。结果由宿主持有至下一次调用，回调与节点同寿命，均在界面线程执行。未绑定的已准备虚拟节点不能从独立面板直接更换拓扑。
+- 音频聚合为单位增益相加。MIDI 汇入按时间、输入组、组内顺序稳定合并。完整复制事件数据，虚拟出口容量不足时沿用 ProcessingApi.h 的 dropped 约定。
+
+经典调音台的可选 `wjn_rack_request` 支持 mix.read 和 mix.set，后者携带通道条序号 index、目标 field（fader、mute 或 solo）与数值或布尔值 value。主输出没有独奏，监听仅支持推子。Native Fx 的可选参数接口见 [NativeFx API](../NativeFx/NativeFx-API.md)。

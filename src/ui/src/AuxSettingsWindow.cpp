@@ -71,13 +71,6 @@ void panel(QPainter &painter, const QRectF &rect, const QColor &border = QColor(
                           border, 7);
 }
 
-void toggle(QPainter &painter, const QRectF &rect, bool checked, const QColor &accent)
-{
-    Controls::drawToggle(
-        painter, rect, checked, accent,
-        Controls::themeTokenColor("sel-aux", "control-toggle-indicator-off", QColor("#38516d")));
-}
-
 QString elidedName(const QPainter &painter, const QString &value, qreal size, qreal width,
                    bool bold = false)
 {
@@ -266,7 +259,7 @@ class AuxSettingsWindow::Impl
     }
     QRectF masterToggle() const
     {
-        return scaled(202, 18, 40, 24);
+        return scaled(203, 12, 38, 38);
     }
     QRectF removeButton() const
     {
@@ -333,8 +326,7 @@ class AuxSettingsWindow::Impl
     QRectF listPowerToggle(int index) const
     {
         const auto row = listRow(index);
-        return {row.left() + 14 * scaleX(), row.top() + 24 * scaleY(), 40 * scaleX(),
-                24 * scaleY()};
+        return {row.left() + 15 * scaleX(), row.top() + 17 * scaleY(), 38 * scaleX(), 38 * scaleY()};
     }
 
     QRectF listGear(int index) const
@@ -732,6 +724,10 @@ void AuxSettingsWindow::paintEvent(QPaintEvent *)
     const QString sourceKind = property("selSourceKind").toString();
     const QColor controlAccent =
         selThemeAccent(sourceKind.isEmpty() ? QStringLiteral("input") : sourceKind);
+    const Controls::PowerButtonStyle powerStyle{
+        themed("control-bus-surface-normal", palette().button().color()),
+        themed("control-toggle-indicator-off", palette().mid().color()),
+        themed("control-toggle-indicator-on", controlAccent), secondary, label};
     const auto knobColors = Controls::paletteFor(
         *this,
         {themed("control-knob-background-base", QColor("#0b1a2b")),
@@ -749,10 +745,7 @@ void AuxSettingsWindow::paintEvent(QPaintEvent *)
          18 * sy, Qt::AlignLeft | Qt::AlignVCenter, true);
     if (!impl_->subMixMode)
     {
-        toggle(painter, impl_->masterToggle(), impl_->chainEnabled,
-               selThemedAccent(QStringLiteral("sel-aux"),
-                               QStringLiteral("control-toggle-indicator-on"), controlAccent,
-                               QColor("#28d7e5")));
+        Controls::drawPowerButton(painter, impl_->masterToggle(), impl_->chainEnabled, powerStyle);
         Controls::drawSurface(
             painter, impl_->addButton(), themed("control-add-surface", QColor("#073158")),
             selThemedAccent(QStringLiteral("sel-aux"), QStringLiteral("control-add-border"),
@@ -795,11 +788,8 @@ void AuxSettingsWindow::paintEvent(QPaintEvent *)
             painter.fillRect(QRectF(row.left(), row.top() + 3, 5 * sx, row.height() - 6),
                              busAccent);
 
-        toggle(painter, impl_->listPowerToggle(index),
-               impl_->chainEnabled && bus.enabled && !bus.selfRoute,
-               selThemedAccent(QStringLiteral("sel-aux"),
-                               QStringLiteral("control-toggle-indicator-on"), controlAccent,
-                               QColor("#28d7e5")));
+        Controls::drawPowerButton(painter, impl_->listPowerToggle(index),
+                                  impl_->chainEnabled && bus.enabled && !bus.selfRoute, powerStyle);
         text(painter, {row.left() + 64 * sx, row.top() + 10 * sy, 94 * sx, 25 * sy},
              elidedName(painter, bus.name, 15 * sy, 94 * sx, true), label, 15 * sy,
              Qt::AlignLeft | Qt::AlignVCenter, true);

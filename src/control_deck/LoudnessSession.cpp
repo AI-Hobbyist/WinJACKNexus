@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 #include <QSettings>
 #include <WinJACKNexus/Common/LoudnessEngine.hpp>
+#include <WinJACKNexus/Common/MeterLogDirectory.hpp>
 #include <WinJACKNexus/Common/SilenceResetController.hpp>
 #include <WinJACKNexus/Meter/MeterCsvWriter.hpp>
 #include <algorithm>
@@ -24,7 +25,8 @@ LoudnessSession::~LoudnessSession()
 void LoudnessSession::configure()
 {
     const std::lock_guard lock(configurationMutex_);
-    configuration_ = {source_->csvEnabled, source_->csvUseGlobal, source_->csvDirectory, source_->instanceId,
+    configuration_ = {source_->csvEnabled, source_->csvUseGlobal,
+                      Common::meterLogDirectory(source_->csvDirectory), source_->instanceId,
                       source_->clientName};
 }
 void LoudnessSession::run(std::stop_token stop)
@@ -63,7 +65,7 @@ void LoudnessSession::run(std::stop_token stop)
                     threshold = nextThreshold;
                     duration = nextDuration;
                 }
-            globalDirectory = settings.value("logRootDirectory").toString().trimmed();
+            globalDirectory = Common::meterLogDirectory(settings.value("logRootDirectory").toString());
             if (settingsClock.isValid())
                 settingsClock.restart();
             else
@@ -74,7 +76,7 @@ void LoudnessSession::run(std::stop_token stop)
             const std::lock_guard lock(configurationMutex_);
             config = configuration_;
         }
-        const auto directory = config.useGlobal ? globalDirectory : config.directory.trimmed();
+        const auto directory = config.useGlobal ? globalDirectory : config.directory;
         if (csv && (!config.enabled || directory != activeDirectory || config.instanceId != activeId))
         {
             csv->closeSession(activeId);

@@ -5,7 +5,7 @@
   "language": "ja-JP",
   "domains": {
     "signalSwitch.oscilloscope-mono": {
-      "name": "オシロスコープ mono",
+      "name": "オシロスコープ モノラル",
       "analysisCombined": "総合表示",
       "analysisSeparate": "チャンネル別",
       "analysisLinear": "線形周波数",

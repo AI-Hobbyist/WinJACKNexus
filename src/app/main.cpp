@@ -17,6 +17,7 @@
 #include "SynthResourceSettings.hpp"
 #include <WinJACKNexus/Node/ModuleCompatibility.hpp>
 #include <WinJACKNexus/UI/ApplicationSettings.hpp>
+#include <WinJACKNexus/UI/RackSounds.hpp>
 #include <WinJACKNexus/Common/ProcessPriority.hpp>
 #include <WinJACKNexus/UI/Controls.hpp>
 #include <WinJACKNexus/UI/HostI18n.hpp>
@@ -31,6 +32,7 @@
 #include <WinJACKNexus/Audio/JackServerGuard.hpp>
 #include <WinJACKNexus/Common/Logger.hpp>
 #include <WinJACKNexus/Common/PathUtils.hpp>
+#include <WinJACKNexus/Common/MeterLogDirectory.hpp>
 #include <WinJACKNexus/Node/NodeApi.h>
 
 #include <QApplication>
@@ -821,6 +823,148 @@ public:
         applicationForm->addRow(hostLabel("settings.opacity","Quick access bar opacity",this), opacityLayout);
         layout->addWidget(applicationGroup);
 
+        using Settings = WinJACKNexus::UI::ApplicationSettings;
+        using FanMode = Settings::RackFanMode;
+        auto *rackGroup = hostGroup("settings.rack", "Rack", this);
+        auto *rackRows = new QVBoxLayout(rackGroup);
+        using Appearance = Settings::RackAppearance;
+        auto *appearance = new Controls::ChoiceField(rackGroup);
+        appearance->setObjectName(QStringLiteral("application.rackAppearance"));
+        appearance->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+        appearance->setFixedHeight(Controls::sidebarControlHeight);
+        auto *appearanceLabel = hostLabel("settings.rackAppearance", "Appearance", rackGroup);
+        appearanceLabel->setBuddy(appearance);
+        auto *appearanceRow = new QHBoxLayout;
+        appearanceRow->addWidget(appearanceLabel);
+        appearanceRow->addWidget(appearance, 1);
+        rackRows->addLayout(appearanceRow);
+        auto *rackLayout = new QHBoxLayout;
+        rackRows->addLayout(rackLayout);
+        auto *mode = new Controls::ChoiceField(rackGroup);
+        mode->setObjectName(QStringLiteral("application.rackFanMode"));
+        mode->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+        mode->setFixedHeight(Controls::sidebarControlHeight);
+        bindHostText(
+            mode, "toolTip", "settings.fanHelp",
+            "Speed follows the combined audio level. MIDI-only devices follow note velocity and turn slowly for other events.");
+        auto *seconds = new Controls::DecimalField(rackGroup);
+        seconds->setObjectName(QStringLiteral("application.rackFanWindowSeconds"));
+        seconds->setFixedHeight(Controls::sidebarControlHeight);
+        seconds->setDecimals(1);
+        seconds->setRange(Settings::minFanWindowSeconds, Settings::maxFanWindowSeconds);
+        seconds->setSingleStep(0.1);
+        seconds->setSuffix(QStringLiteral(" s"));
+        seconds->setValue(Settings::instance().rackFanWindowSeconds());
+        auto *modeLabel = hostLabel("settings.fanMode", "Cooling fan", rackGroup);
+        auto *windowLabel = hostLabel("settings.fanWindow", "Time window", rackGroup);
+        modeLabel->setBuddy(mode);
+        windowLabel->setBuddy(seconds);
+        rackLayout->addWidget(modeLabel);
+        rackLayout->addWidget(mode, 1);
+        rackLayout->addSpacing(rackLayout->spacing());
+        rackLayout->addWidget(windowLabel);
+        rackLayout->addWidget(seconds);
+        auto *speedLabel = hostLabel("settings.fanSpeed", "Fixed speed", rackGroup);
+        auto *speed = new Controls::IntegerField(rackGroup);
+        speed->setObjectName(QStringLiteral("application.rackFanSpeedPercent"));
+        speed->setFixedHeight(Controls::sidebarControlHeight);
+        speed->setRange(1, 100);
+        speed->setSuffix(QStringLiteral("%"));
+        speed->setValue(Settings::instance().rackFanSpeedPercent());
+        bindHostText(speed, "toolTip", "settings.fanMax", "100% corresponds to 120 RPM.");
+        speedLabel->setBuddy(speed);
+        rackLayout->addWidget(speedLabel);
+        rackLayout->addWidget(speed);
+        const auto displayMode = [appearance, mode, modeLabel, seconds, windowLabel, speed, speedLabel] {
+            const auto style = Settings::instance().rackAppearance();
+            const QSignalBlocker appearanceBlock(appearance);
+            appearance->setCurrentIndex(appearance->findData(int(style)));
+            const bool hardware = style == Appearance::hardware;
+            modeLabel->setEnabled(hardware);
+            mode->setEnabled(hardware);
+            speedLabel->setEnabled(hardware);
+            speed->setEnabled(hardware);
+            const auto selected = Settings::instance().rackFanMode();
+            const QSignalBlocker block(mode);
+            mode->setCurrentIndex(mode->findData(int(selected)));
+            speedLabel->setVisible(selected == FanMode::constant);
+            speed->setVisible(selected == FanMode::constant);
+            windowLabel->setVisible(selected != FanMode::constant);
+            seconds->setVisible(selected != FanMode::constant);
+            windowLabel->setEnabled(hardware && selected == FanMode::signal);
+            seconds->setEnabled(hardware && selected == FanMode::signal);
+        };
+        const auto translateModes = [mode, appearance, displayMode] {
+            const QSignalBlocker appearanceBlock(appearance);
+            appearance->clear();
+            appearance->addItem(hostText("settings.rackHardware", "Hardware"), int(Appearance::hardware));
+            appearance->addItem(hostText("settings.rackDigital", "Digital flat"), int(Appearance::digital));
+            const QSignalBlocker block(mode);
+            mode->clear();
+            mode->addItem(hostText("settings.fanStill", "Static"), int(FanMode::stationary));
+            mode->addItem(hostText("settings.fanConstant", "Dynamic · constant speed"),
+                          int(FanMode::constant));
+            mode->addItem(hostText("settings.fanSignal", "Follow signal level"), int(FanMode::signal));
+            mode->setMinimumWidth(mode->sizeHint().width() + Controls::sidebarControlHeight);
+            displayMode();
+        };
+        if (auto *manager = WinJACKNexus::UI::I18nManager::installed())
+            manager->bind(mode, translateModes);
+        else
+            translateModes();
+        connect(mode, qOverload<int>(&QComboBox::currentIndexChanged), this, [mode](int index) {
+            if (index >= 0)
+                Settings::instance().setRackFanMode(FanMode(mode->itemData(index).toInt()));
+        });
+        connect(seconds, qOverload<double>(&QDoubleSpinBox::valueChanged), &Settings::instance(),
+                &Settings::setRackFanWindowSeconds);
+        connect(appearance, qOverload<int>(&QComboBox::currentIndexChanged), this, [appearance](int index) {
+            if (index >= 0)
+                Settings::instance().setRackAppearance(Appearance(appearance->itemData(index).toInt()));
+        });
+        connect(&Settings::instance(), &Settings::rackAppearanceChanged, appearance, displayMode);
+        connect(&Settings::instance(), &Settings::rackFanModeChanged, mode, displayMode);
+        connect(&Settings::instance(), &Settings::rackFanWindowSecondsChanged, seconds,
+                &QDoubleSpinBox::setValue);
+        connect(speed, qOverload<int>(&QSpinBox::valueChanged), &Settings::instance(),
+                &Settings::setRackFanSpeedPercent);
+        connect(&Settings::instance(), &Settings::rackFanSpeedPercentChanged, speed, &QSpinBox::setValue);
+
+        auto *soundRow = new QHBoxLayout;
+        rackRows->addLayout(soundRow);
+        auto *sounds = hostToggle("settings.rackSounds", "Rack sounds", rackGroup);
+        sounds->setObjectName(QStringLiteral("application.rackSoundsEnabled"));
+        sounds->setFixedHeight(Controls::sidebarControlHeight);
+        sounds->setChecked(Settings::instance().rackSoundsEnabled());
+        bindHostText(
+            sounds, "toolTip", "settings.rackSoundHelp",
+            "Play power and cable sounds from the sfx folder next to the application. These sounds bypass the project outputs.");
+        auto *outputLabel = hostLabel("settings.rackOutput", "Playback device", rackGroup);
+        rackOutput_ = new Controls::ChoiceField(rackGroup);
+        rackOutput_->setObjectName(QStringLiteral("application.rackSoundDevice"));
+        rackOutput_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        rackOutput_->setMinimumContentsLength(16);
+        rackOutput_->setFixedHeight(Controls::sidebarControlHeight);
+        rackOutput_->setEnabled(sounds->isChecked());
+        outputLabel->setBuddy(rackOutput_);
+        soundRow->addWidget(sounds);
+        soundRow->addSpacing(soundRow->spacing());
+        soundRow->addWidget(outputLabel);
+        soundRow->addWidget(rackOutput_, 1);
+        if (auto *manager = WinJACKNexus::UI::I18nManager::installed())
+            manager->bind(rackOutput_, [this] { refreshRackOutputs(); });
+        connect(sounds, &QCheckBox::toggled, &Settings::instance(), &Settings::setRackSoundsEnabled);
+        connect(&Settings::instance(), &Settings::rackSoundsEnabledChanged, sounds, &QCheckBox::setChecked);
+        connect(&Settings::instance(), &Settings::rackSoundsEnabledChanged, rackOutput_,
+                &QWidget::setEnabled);
+        connect(rackOutput_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int index) {
+            if (index >= 0)
+                Settings::instance().setRackSoundDevice(rackOutput_->itemData(index).toString());
+        });
+        connect(&Settings::instance(), &Settings::rackSoundDeviceChanged, this,
+                [this] { refreshRackOutputs(); });
+        layout->addWidget(rackGroup);
+
         synthResourceSettings_ = new WinJACKNexus::App::SynthResourceSettings(this);
         layout->addWidget(synthResourceSettings_);
 
@@ -841,17 +985,35 @@ public:
         meterbridgeForm->addRow(hostLabel("settings.silenceDuration","Silence duration",this), meterbridgeSilenceDuration_);
         meterbridgeLogRootDirectory_ = new WinJACKNexus::UI::Controls::ReadOnlyField(meterbridgeGroup);
         meterbridgeLogRootDirectory_->setFixedHeight(Controls::sidebarControlHeight);
-        bindHostText(meterbridgeLogRootDirectory_,"placeholderText","settings.noCsvRoot","Not set; CSV logging unavailable");
+        meterbridgeLogRootDirectory_->setObjectName(QStringLiteral("application.csvLogRoot"));
+        bindHostText(meterbridgeLogRootDirectory_, "accessibleName", "settings.logRoot",
+                     "Log root directory");
         auto* meterbridgeLogBrowseButton = hostButton("action.browse","Browse",meterbridgeGroup);
-        auto* meterbridgeLogClearButton = hostButton("action.clear","Clear",meterbridgeGroup);
+        auto *meterbridgeLogResetButton =
+            hostButton("settings.resetCsvRoot", "Restore default", meterbridgeGroup);
+        meterbridgeLogResetButton->setObjectName(QStringLiteral("application.resetCsvRoot"));
+        bindHostText(meterbridgeLogResetButton, "toolTip", "settings.noCsvRoot",
+                     "Use lufs_log beside the application.");
         meterbridgeLogBrowseButton->setFixedHeight(Controls::sidebarControlHeight);
-        meterbridgeLogClearButton->setFixedHeight(Controls::sidebarControlHeight);
+        meterbridgeLogResetButton->setFixedHeight(Controls::sidebarControlHeight);
         auto* meterbridgeLogLayout = new QHBoxLayout;
         meterbridgeLogLayout->addWidget(meterbridgeLogRootDirectory_, 1);
         meterbridgeLogLayout->addWidget(meterbridgeLogBrowseButton);
-        meterbridgeLogLayout->addWidget(meterbridgeLogClearButton);
+        meterbridgeLogLayout->addWidget(meterbridgeLogResetButton);
         meterbridgeForm->addRow(hostLabel("settings.logRoot","Log root directory",this), meterbridgeLogLayout);
         layout->addWidget(meterbridgeGroup);
+
+        // Keep text on the shared panel surface, including optional module settings.
+        for (auto *group : findChildren<QGroupBox *>())
+        {
+            group->setProperty("wjn.insetGroupTitle", true);
+            for (auto *label : group->findChildren<QLabel *>())
+            {
+                label->setAutoFillBackground(false);
+                label->setAttribute(Qt::WA_NoSystemBackground);
+                label->setAttribute(Qt::WA_StyledBackground, false);
+            }
+        }
 
         auto* themesButton = hostButton("action.manageThemes","Manage themes\u2026",this);
         layout->addWidget(themesButton);
@@ -881,10 +1043,11 @@ public:
         QSettings meterbridgeSettings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("WinJACKNexus"), QStringLiteral("Meterbridge"));
         meterbridgeSilenceThreshold_->setValue(std::clamp(meterbridgeSettings.value(QStringLiteral("silenceThresholdDbfs"), -70.0).toDouble(), -144.0, 0.0));
         meterbridgeSilenceDuration_->setValue(std::clamp(meterbridgeSettings.value(QStringLiteral("silenceDurationSeconds"), 3.0).toDouble(), 0.1, 60.0));
-        const auto logRootDirectory = meterbridgeSettings.value(QStringLiteral("logRootDirectory")).toString().trimmed();
-        meterbridgeLogRootDirectory_->setText(logRootDirectory.isEmpty()
-            ? QString()
-            : QDir::fromNativeSeparators(QDir::cleanPath(QFileInfo(logRootDirectory).absoluteFilePath())));
+        meterbridgeLogRootDirectory_->setText(WinJACKNexus::Common::meterLogDirectory(
+            meterbridgeSettings.value(QStringLiteral("logRootDirectory")).toString()));
+        meterbridgeLogRootDirectory_->setToolTip(meterbridgeLogRootDirectory_->text());
+        connect(meterbridgeLogRootDirectory_, &QLineEdit::textChanged, meterbridgeLogRootDirectory_,
+                &QWidget::setToolTip);
 
         auto& globalSettings = WinJACKNexus::UI::ApplicationSettings::instance();
         connect(&globalSettings, &WinJACKNexus::UI::ApplicationSettings::processPriorityClassChanged,
@@ -934,12 +1097,12 @@ public:
         connect(meterbridgeLogBrowseButton, &QPushButton::clicked, this, [this] {
             const auto directory = chooseDirectory(this,"settings.chooseCsvRoot","Select meter bridge CSV log root directory",meterbridgeLogRootDirectory_->text());
             if (!directory.isEmpty()) {
-                meterbridgeLogRootDirectory_->setText(QDir::fromNativeSeparators(QDir::cleanPath(directory)));
+                meterbridgeLogRootDirectory_->setText(WinJACKNexus::Common::meterLogDirectory(directory));
                 saveMeterbridgeSettings();
             }
         });
-        connect(meterbridgeLogClearButton, &QPushButton::clicked, this, [this] {
-            meterbridgeLogRootDirectory_->clear();
+        connect(meterbridgeLogResetButton, &QPushButton::clicked, this, [this] {
+            meterbridgeLogRootDirectory_->setText(WinJACKNexus::Common::meterLogDirectory());
             saveMeterbridgeSettings();
         });
         connect(buttons, &QDialogButtonBox::rejected, this, &QWidget::hide);
@@ -948,12 +1111,27 @@ public:
 protected:
     void showEvent(QShowEvent* event) override
     {
+        refreshRackOutputs();
         synthResourceSettings_->refreshAvailability(
             QCoreApplication::applicationDirPath() + QStringLiteral("/nodes"));
         QDialog::showEvent(event);
     }
 
 private:
+    void refreshRackOutputs()
+  {
+      const QSignalBlocker block(rackOutput_);
+      const auto id = WinJACKNexus::UI::ApplicationSettings::instance().rackSoundDevice();
+      rackOutput_->clear();
+      rackOutput_->addItem(hostText("settings.rackOutputDefault", "Follow Windows default"), QString());
+      for (const auto &output : WinJACKNexus::UI::rackSoundOutputs())
+          rackOutput_->addItem(output.name, output.id);
+      if (!id.isEmpty() && rackOutput_->findData(id) < 0)
+          rackOutput_->addItem(hostText("settings.rackOutputMissing", "Device unavailable · silent"), id);
+      rackOutput_->setCurrentIndex(id.isEmpty() ? 0 : rackOutput_->findData(id));
+      rackOutput_->setToolTip(rackOutput_->currentText());
+  }
+
     void saveApplicationSettings() const
     {
         QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("WinJACKNexus"), QStringLiteral("Application"));
@@ -965,7 +1143,7 @@ private:
         QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("WinJACKNexus"), QStringLiteral("Meterbridge"));
         settings.setValue(QStringLiteral("silenceThresholdDbfs"), meterbridgeSilenceThreshold_->value());
         settings.setValue(QStringLiteral("silenceDurationSeconds"), meterbridgeSilenceDuration_->value());
-        settings.setValue(QStringLiteral("logRootDirectory"), meterbridgeLogRootDirectory_->text());
+        WinJACKNexus::Common::saveMeterLogDirectory(settings, meterbridgeLogRootDirectory_->text());
         notifyMeterbridgeSettingsChanged();
     }
 
@@ -975,6 +1153,7 @@ private:
     QSpinBox* peakValueRefresh_ = nullptr;
     QDoubleSpinBox* peakHold_ = nullptr;
     QCheckBox* logTracing_ = nullptr;
+    Controls::ChoiceField *rackOutput_ = nullptr;
     QSlider* opacitySlider_ = nullptr;
     QLabel* opacityValue_ = nullptr;
     QDoubleSpinBox* meterbridgeSilenceThreshold_ = nullptr;

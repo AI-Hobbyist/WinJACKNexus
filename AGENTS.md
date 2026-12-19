@@ -22,6 +22,9 @@
 
 ## Build and process rules
 
+- 功能实现期间禁止任何无关优化。只实施当前计划书及用户明确追加的功能、必要依赖和直接影响这些功能的缺陷修复，并按计划定向验证。发现可选优化单独写入项目优化记录（本次机架使用 `Docs/Rack-Optimization-Notes.md`），写明现象、证据、影响与授权状态，不得据此改代码、反复调参或延后功能交付。
+- 优化须在计划书全部完成后，由用户人工明确授权需要优化的具体事项，方可按授权范围执行。计划中的性能记录、自动测试结果、持续模式或一般性的“继续”均不构成优化授权。
+
 - 人工验收默认跳过：凡需人工审校、人工界面检查、人工安装/部署验收或人工确认验收结论的事项，按用户指令默认跳过，记录“已跳过（用户指令）”、范围及未验证影响，然后继续实施和交付；不等待、不反复请求验收、不因此阻塞目标。跳过不代表通过。自动构建/测试继续按既定范围执行；后续用户明确要求人工验收时再执行该项。
 
 - After an intentional JACK port-name change makes connections saved in an existing project stale, ask the user to reconnect the affected ports and save the project. Treat this as the project update step; focus verification on current port naming and connection behavior.

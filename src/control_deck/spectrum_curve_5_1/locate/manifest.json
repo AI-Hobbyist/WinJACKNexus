@@ -20,7 +20,15 @@
       "analysisLinear",
       "analysisLog",
       "analysisMode",
-      "analysisScale"
+      "analysisScale",
+      "analysisArrangement",
+      "analysisVertical",
+      "analysisHorizontal",
+      "analysisCustomGrid",
+      "analysisRows",
+      "analysisColumns",
+      "analysisGridHint",
+      "analysisOverlay"
     ]
   }
 }

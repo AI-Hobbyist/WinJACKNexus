@@ -2,6 +2,7 @@
 #include "Theme.hpp"
 #include <QApplication>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QPointer>
 #include <QTimer>
 #include <WinJACKNexus/Audio/JackApi.hpp>
@@ -96,12 +97,7 @@ class ClassicMixerNode final : public WinJACKNexus::Node::INode, public CM::Port
                             *error = error_;
                         return ok;
                     },
-                    [this] {
-                        CM::Levels next;
-                        while (measurements_.try_pop(next))
-                            lastLevels_ = next;
-                        return lastLevels_;
-                    });
+                [this] { return levels(); });
             window_->setClientName(name_);
             window_->show();
             window_->raise();
@@ -121,6 +117,14 @@ class ClassicMixerNode final : public WinJACKNexus::Node::INode, public CM::Port
     bool prepareForCanvas()
     {
         return state_.layout == fixedLayout;
+    }
+
+    const CM::Levels &levels()
+    {
+        CM::Levels next;
+        while (measurements_.try_pop(next))
+            lastLevels_ = next;
+        return lastLevels_;
     }
 
     uint64_t stateRevision() const noexcept
@@ -641,6 +645,8 @@ extern "C" WINJACK_NODE_API const char *wjn_get_node_client_id(WinJACKNexus::Nod
 {
     return node ? static_cast<ClassicMixerNode *>(node)->clientId() : nullptr;
 }
+
+#include "RackChannels.inc"
 
 extern "C" WINJACK_NODE_API uint64_t
 wjn_classic_mixer_state_revision(WinJACKNexus::Node::INode *node)

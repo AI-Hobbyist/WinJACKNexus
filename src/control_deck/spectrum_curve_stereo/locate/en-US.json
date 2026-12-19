@@ -5,7 +5,7 @@
   "language": "en-US",
   "domains": {
     "signalSwitch.spectrum-curve-stereo": {
-      "name": "Spectrum Curve stereo",
+      "name": "Spectrum Curve Stereo",
       "analysisCombined": "Combined",
       "analysisSeparate": "Per channel",
       "analysisLinear": "Linear frequency",

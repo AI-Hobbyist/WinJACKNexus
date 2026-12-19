@@ -5,7 +5,7 @@
   "language": "en-US",
   "domains": {
     "signalSwitch.polar-stereo": {
-      "name": "Polar Energy stereo",
+      "name": "Polar Energy Stereo",
       "analysisCombined": "Combined",
       "analysisSeparate": "Per channel",
       "analysisLinear": "Linear frequency",

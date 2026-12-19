@@ -3,12 +3,18 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <cstdio>
+#include <atomic>
+#include "RackFixtureEditor.hpp"
 
 namespace
 {
 AEffect effect{};
 audioMasterCallback host{};
-float gain = 0.5F;
+std::atomic<float> gain{0.5F};
+float savedGain = 0.5F;
+RackFixtureEditor editor;
+ERect editorSize{0, 0, 70, 220};
 double rate = 48000;
 std::array<int, 1024> offsets{};
 int events{};
@@ -28,12 +34,36 @@ VstIntPtr VSTCALLBACK dispatch(AEffect *, VstInt32 opcode, VstInt32, VstIntPtr v
     case effSetSampleRate:
         rate = option;
         return 1;
+    case effGetParamName:
+        std::memcpy(pointer, "Gain", 5);
+        return 1;
+    case effGetParamDisplay:
+        std::snprintf(static_cast<char *>(pointer), 8, "%.2f", gain.load());
+        return 1;
+    case effCanBeAutomated:
+        return 1;
+    case effEditGetRect:
+        *static_cast<ERect **>(pointer) = &editorSize;
+        return 1;
+    case effEditOpen:
+        editor.attach(static_cast<HWND>(pointer), [] {
+            gain = 0.75F;
+            host(&effect, audioMasterAutomate, 0, 0, nullptr, gain.load());
+        });
+        return 1;
+    case effEditClose:
+        editor.detach();
+        return 1;
     case effGetChunk:
-        *static_cast<void **>(pointer) = &gain;
-        return sizeof(gain);
+        savedGain = gain.load();
+        *static_cast<void **>(pointer) = &savedGain;
+        return sizeof(savedGain);
     case effSetChunk:
-        if (value == sizeof(gain))
-            std::memcpy(&gain, pointer, sizeof(gain));
+        if (value == sizeof(savedGain))
+        {
+            std::memcpy(&savedGain, pointer, sizeof(savedGain));
+            gain = savedGain;
+        }
         return 1;
     case effProcessEvents: {
         auto *block = static_cast<VstEvents *>(pointer);
@@ -73,7 +103,21 @@ extern "C" __declspec(dllexport) AEffect *VSTPluginMain(audioMasterCallback call
     effect.processReplacing = process;
     effect.numInputs = 2;
     effect.numOutputs = 2;
-    effect.flags = effFlagsCanReplacing | effFlagsProgramChunks;
+    effect.flags = effFlagsCanReplacing | effFlagsProgramChunks | effFlagsHasEditor;
+    effect.version = 1;
+    effect.numParams = 1;
+    if (GetEnvironmentVariableW(L"WJN_RACK_FIXTURE_INSTRUMENT", nullptr, 0))
+    {
+        effect.flags |= effFlagsIsSynth;
+        effect.flags &= ~effFlagsHasEditor;
+        effect.numParams = 0;
+    }
+    effect.getParameter = [](AEffect *, VstInt32) {
+        return gain.load();
+    };
+    effect.setParameter = [](AEffect *, VstInt32, float value) {
+        gain = value;
+    };
     effect.uniqueID = 0x574a5335;
     return &effect;
 }

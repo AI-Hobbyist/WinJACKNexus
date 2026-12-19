@@ -8,8 +8,8 @@
 
 namespace WinJACKNexus::UI
 {
-// One widget consumes one capture. The shared capture keeps pending GUI events
-// safe when a graph node is removed. No analysis runs in the audio callback.
+// Widgets on the GUI thread share one analysis history per capture. The
+// capture remains valid until the last view releases it.
 class WINJACK_UI_API AudioAnalysisWidget final : public QWidget
 {
   public:

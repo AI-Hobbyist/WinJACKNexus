@@ -86,22 +86,31 @@ inline int integer(QWidget *parent, const char *titleKey, const char *titleEngli
         *accepted = ok;
     return dialog.intValue();
 }
-inline QString projectFile(QWidget *parent, bool save, const QString &initial)
+inline QString projectFile(QWidget *parent, bool save, const QString &initial, bool rack = false)
 {
     QFileDialog dialog(parent, {}, initial);
     dialog.setOption(QFileDialog::DontUseNativeDialog);
     dialog.setAcceptMode(save ? QFileDialog::AcceptSave : QFileDialog::AcceptOpen);
     dialog.setFileMode(save ? QFileDialog::AnyFile : QFileDialog::ExistingFile);
-    bind(&dialog, "windowTitle", save ? "dialog.saveProject" : "dialog.openProject",
-         save ? "Save patchbay project" : "Open patchbay project");
-    const auto updateFilter = [&dialog] {
+    if (rack)
+    {
+        dialog.setDefaultSuffix("wjnrack");
+        bind(&dialog, "windowTitle", save ? "rack.archive.save" : "rack.archive.import",
+             save ? "Save rack as .wjnrack..." : "Import .wjnrack...");
+    }
+    else
+        bind(&dialog, "windowTitle", save ? "dialog.saveProject" : "dialog.openProject",
+             save ? "Save patchbay project" : "Open patchbay project");
+    const auto updateFilter = [&dialog, rack] {
         auto *edit = dialog.findChild<QLineEdit *>(QStringLiteral("fileNameEdit"));
         const auto text = edit ? edit->text() : QString{};
         const auto cursor = edit ? edit->cursorPosition() : 0;
         const auto selection = edit ? edit->selectionStart() : -1;
         const auto length = edit ? edit->selectedText().size() : 0;
-        dialog.setNameFilter(WinJACKNexus::UI::localizedText("patchbay", "project.fileFilter",
-                                                             "WinJACKNexus project (*.wjnproj)"));
+        dialog.setNameFilter(rack ? WinJACKNexus::UI::localizedText("patchbay", "rack.archive.filter",
+                                                                    "WinJACKNexus rack (*.wjnrack)")
+                                  : WinJACKNexus::UI::localizedText("patchbay", "project.fileFilter",
+                                                                    "WinJACKNexus project (*.wjnproj)"));
         if (edit)
         {
             const QSignalBlocker blocked(edit);

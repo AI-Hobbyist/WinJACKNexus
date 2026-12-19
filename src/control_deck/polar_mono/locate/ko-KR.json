@@ -5,7 +5,7 @@
   "language": "ko-KR",
   "domains": {
     "signalSwitch.polar-mono": {
-      "name": "극좌표 에너지 mono",
+      "name": "극좌표 에너지 모노",
       "analysisCombined": "통합 모드",
       "analysisSeparate": "채널별 모드",
       "analysisLinear": "선형 주파수",

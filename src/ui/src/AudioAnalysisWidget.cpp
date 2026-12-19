@@ -14,11 +14,15 @@
 #include <WinJACKNexus/UI/Controls.hpp>
 #include <WinJACKNexus/UI/LocalizedText.hpp>
 #include <WinJACKNexus/UI/MetricReadout.hpp>
+#include <WinJACKNexus/UI/RackStyle.hpp>
+#include <WinJACKNexus/UI/ThemeCore.hpp>
+#include <WinJACKNexus/UI/ThemeManager.hpp>
 #include <WinJACKNexus/UI/MixerPolarPlot.hpp>
 #include <algorithm>
 #include <bit>
 #include <cstring>
 #include <numbers>
+#include <map>
 #include <vector>
 
 namespace WinJACKNexus::UI
@@ -45,6 +49,33 @@ QColor blend(const QColor &first, const QColor &second, double position)
                             first.greenF() + (second.greenF() - first.greenF()) * position,
                             first.blueF() + (second.blueF() - first.blueF()) * position);
 }
+// A single GUI-side history for each SPSC capture. Multiple visible views
+// consume blocks on the GUI thread and use the same FFT, waveform and cursor.
+struct PlotHistory
+{
+    std::array<std::array<float, 1024>, 8> wave{};
+    std::array<std::array<double, 512>, 8> powers{};
+    std::array<double, 8> rms{};
+    Common::MixerPolarCurve polarCurve;
+    std::uint64_t polarSamples{};
+    std::array<QImage, 8> history;
+    unsigned position{}, pending{}, rate{48000};
+    std::uint64_t revision{};
+    bool lastSeparate{}, lastLog{};
+    Common::SpectrogramPalette lastPalette = Common::SpectrogramPalette::rainbow;
+};
+
+std::shared_ptr<PlotHistory> sharedHistory(Common::AnalysisCapture *capture)
+{
+    static std::map<Common::AnalysisCapture *, std::weak_ptr<PlotHistory>> histories;
+    std::erase_if(histories, [](const auto &item) { return item.second.expired(); });
+    auto &entry = histories[capture];
+    if (auto existing = entry.lock())
+        return existing;
+    auto result = std::make_shared<PlotHistory>();
+    entry = result;
+    return result;
+}
 } // namespace
 class AudioAnalysisWidget::Impl
 {
@@ -53,17 +84,13 @@ class AudioAnalysisWidget::Impl
     std::shared_ptr<Common::AnalysisCapture> source;
     QTimer timer;
     QString domain;
-    std::array<std::array<float, 1024>, 8> wave{};
-    std::array<std::array<double, 512>, 8> powers{};
-    std::array<double, 8> rms{};
-    Common::MixerPolarCurve polarCurve;
-    std::uint64_t polarSamples{};
-    std::array<QImage, 8> history;
     std::array<MetricReadout *, 8> readouts{};
-    unsigned position{}, pending{}, rate{48000};
-    std::uint64_t revision{};
-    bool lastSeparate{}, lastLog{};
-    Common::SpectrogramPalette lastPalette = Common::SpectrogramPalette::rainbow;
+    std::shared_ptr<PlotHistory> plot = sharedHistory(source.get());
+    std::optional<Controls::RackStyle> rackStyle;
+    static constexpr const char *accents[]{"chart-series-momentary-stroke",  "chart-series-short-term-stroke",
+                                           "chart-series-integrated-stroke", "chart-series-lra-stroke",
+                                           "chart-series-true-peak-stroke",  "chart-series-peak-stroke",
+                                           "chart-series-rms-stroke",        "chart-series-peak-stroke"};
 
     Impl(AudioAnalysisWidget &widget, std::shared_ptr<Common::AnalysisCapture> capture, QString domain)
         : owner(widget), source(std::move(capture)), domain(std::move(domain))
@@ -71,13 +98,15 @@ class AudioAnalysisWidget::Impl
         timer.setParent(&owner);
         bindRefreshTimer(timer, &owner);
         QObject::connect(&timer, &QTimer::timeout, &owner, [this] { refresh(); });
-        if (source->kind == Kind::spectrogram)
+        if (source->kind == Kind::spectrogram && plot->history[0].isNull())
             for (unsigned channel = 0; channel < source->channels; ++channel)
             {
-                history[channel] = QImage(256, 128, QImage::Format_RGB32);
-                history[channel].fill(spectrumColor(0));
+                plot->history[channel] = QImage(256, 128, QImage::Format_RGB32);
+                plot->history[channel].fill(spectrumColor(0));
             }
         owner.setMinimumSize(200, 120);
+        if (auto *core = ThemeManager::installedThemeCore())
+            QObject::connect(core, &ThemeCore::themeChanged, &owner, [this] { rackStyle.reset(); });
         if (source->kind == Kind::loudness)
         {
             const char *names[]{"M", "S", "I", "LRA", "dBTP", "Sample Peak", "RMS", "LFE Peak"};
@@ -107,16 +136,18 @@ class AudioAnalysisWidget::Impl
         const unsigned rows = std::max(1u, (count + columns - 1) / columns);
         return {columns, customColumns && customRows ? std::max(customRows, rows) : rows};
     }
+    // Only the embedding widget chooses this display mode. A second viewer
+    // must never change the node's own metric mask or numeric layout.
+    bool numericCards() const
+    {
+        return source->numeric.load() && !owner.property("wjn.inlineLoudness").toBool();
+    }
     void refreshLoudnessReadouts()
     {
         const auto snapshot = source->loudnessSnapshot();
         const std::array values{snapshot.momentaryLufs,   snapshot.shortTermLufs, snapshot.integratedLufs,
                                 snapshot.loudnessRangeLu, snapshot.truePeakDbtp,  snapshot.samplePeakDbfs,
                                 snapshot.rmsDbfs,         snapshot.lfePeakDbfs};
-        const char *accents[]{"chart-series-momentary-stroke",  "chart-series-short-term-stroke",
-                              "chart-series-integrated-stroke", "chart-series-lra-stroke",
-                              "chart-series-true-peak-stroke",  "chart-series-peak-stroke",
-                              "chart-series-rms-stroke",        "chart-series-peak-stroke"};
         auto palette = ThemePalette::darkRack();
         palette.setColor("panel-bg", color(owner, "surface-panel", QPalette::Base));
         palette.setColor("panel-raised", color(owner, "surface-raised", QPalette::Window));
@@ -132,7 +163,7 @@ class AudioAnalysisWidget::Impl
         for (unsigned index = 0; index < readouts.size(); ++index)
         {
             auto *readout = readouts[index];
-            const bool visible = source->numeric.load() && (mask & (1u << index));
+            const bool visible = numericCards() && (mask & (1u << index));
             readout->setVisible(visible);
             if (!visible)
                 continue;
@@ -151,13 +182,13 @@ class AudioAnalysisWidget::Impl
     }
     void clear()
     {
-        wave = {};
-        powers = {};
-        rms = {};
-        polarCurve.clear();
-        polarSamples = 0;
-        position = pending = 0;
-        for (auto &image : history)
+        plot->wave = {};
+        plot->powers = {};
+        plot->rms = {};
+        plot->polarCurve.clear();
+        plot->polarSamples = 0;
+        plot->position = plot->pending = 0;
+        for (auto &image : plot->history)
             image.fill(spectrumColor(0));
     }
     void analyzeWindow()
@@ -166,91 +197,92 @@ class AudioAnalysisWidget::Impl
         {
             std::array<float, 1024> ordered{};
             for (unsigned sample = 0; sample < 1024; ++sample)
-                ordered[sample] = wave[channel][(position + sample) % 1024];
-            rms[channel] = Common::analysisRms(ordered);
+                ordered[sample] = plot->wave[channel][(plot->position + sample) % 1024];
+            plot->rms[channel] = Common::analysisRms(ordered);
             if (source->kind != Kind::oscilloscope && source->kind != Kind::polar)
-                powers[channel] = Common::analysisSpectrum(ordered);
+                plot->powers[channel] = Common::analysisSpectrum(ordered);
         }
         if (source->kind == Kind::polar)
         {
             Common::MixerPolarSnapshot snapshot;
-            snapshot.sampleRate = rate;
-            snapshot.sampleCount = pending;
-            snapshot.firstSample = polarSamples;
-            polarSamples += pending;
-            snapshot.endSample = polarSamples;
+            snapshot.sampleRate = plot->rate;
+            snapshot.sampleCount = plot->pending;
+            snapshot.firstSample = plot->polarSamples;
+            plot->polarSamples += plot->pending;
+            snapshot.endSample = plot->polarSamples;
             snapshot.sourceLayout = source->channels == 1   ? Common::MixerLayout::mono
                                     : source->channels == 2 ? Common::MixerLayout::stereo
                                     : source->channels == 6 ? Common::MixerLayout::surround51
                                                             : Common::MixerLayout::surround71;
             snapshot.targetLayout = snapshot.sourceLayout;
             for (unsigned channel = 0; channel < source->channels; ++channel)
-                snapshot.inputSumSquares[channel] = rms[channel] * rms[channel] * pending;
-            polarCurve.accept(snapshot);
+                snapshot.inputSumSquares[channel] = plot->rms[channel] * plot->rms[channel] * plot->pending;
+            plot->polarCurve.accept(snapshot);
         }
         if (source->kind == Kind::spectrogram)
             addSpectrum();
-        pending = 0;
+        plot->pending = 0;
     }
     void refresh()
     {
         if (source->kind == Kind::loudness)
         {
-            refreshLoudnessReadouts();
+            if (!owner.property("wjn.inlineLoudness").toBool())
+                refreshLoudnessReadouts();
             owner.setToolTip(source->recordingStatus());
             owner.update();
             return;
         }
         const auto currentRevision = source->revision.load(std::memory_order_acquire);
-        if (revision != currentRevision)
+        if (plot->revision != currentRevision)
         {
-            revision = currentRevision;
+            plot->revision = currentRevision;
             source->samples.clear();
             clear();
         }
         const bool separate = source->separate.load();
         const bool logarithmic = source->logarithmic.load();
         const auto palette = source->spectrogramPalette.load();
-        if (lastSeparate != separate || lastLog != logarithmic || lastPalette != palette)
+        if (plot->lastSeparate != separate || plot->lastLog != logarithmic || plot->lastPalette != palette)
         {
-            for (auto &image : history)
+            for (auto &image : plot->history)
                 image.fill(spectrumColor(0));
-            lastSeparate = separate;
-            lastLog = logarithmic;
-            lastPalette = palette;
+            plot->lastSeparate = separate;
+            plot->lastLog = logarithmic;
+            plot->lastPalette = palette;
         }
         Common::AnalysisFrame frame;
         unsigned read = 0;
         while (read++ < source->samples.capacity() && source->samples.try_pop(frame))
         {
-            if (frame.sampleRate != rate)
+            if (frame.sampleRate != plot->rate)
             {
-                rate = frame.sampleRate;
+                plot->rate = frame.sampleRate;
                 clear();
             }
             for (unsigned channel = 0; channel < source->channels; ++channel)
-                wave[channel][position] = frame.samples[channel];
-            position = (position + 1) % 1024;
-            ++pending;
-            if (source->kind == Kind::spectrogram && pending >= 512)
+                plot->wave[channel][plot->position] = frame.samples[channel];
+            plot->position = (plot->position + 1) % 1024;
+            ++plot->pending;
+            if (source->kind == Kind::spectrogram && plot->pending >= 512)
                 analyzeWindow();
         }
-        if (pending >= 512)
+        if (plot->pending >= 512)
             analyzeWindow();
         owner.update();
     }
     double power(unsigned panel, unsigned bin) const
     {
         if (source->separate.load())
-            return powers[panel][bin];
-        return Common::analysisMeanPower(powers, source->channels, bin);
+            return plot->powers[panel][bin];
+        return Common::analysisMeanPower(plot->powers, source->channels, bin);
     }
     unsigned binFor(double fraction) const
     {
         const double frequency = source->logarithmic.load()
-                                     ? 20 * std::pow(std::max(1.0, rate / 40.0), fraction)
-                                     : fraction * rate / 2;
-        return std::clamp(unsigned(frequency * 1024 / rate), 0u, 511u);
+                                     ? 20 * std::pow(std::max(1.0, plot->rate / 40.0), fraction)
+                                     : fraction * plot->rate / 2;
+        return std::clamp(unsigned(frequency * 1024 / plot->rate), 0u, 511u);
     }
     QColor spectrumColor(double power) const
     {
@@ -287,10 +319,22 @@ class AudioAnalysisWidget::Impl
         for (unsigned panel = 0; panel < panels; ++panel)
             for (int row = 0; row < 128; ++row)
             {
-                auto *pixels = reinterpret_cast<QRgb *>(history[panel].scanLine(row));
+                auto *pixels = reinterpret_cast<QRgb *>(plot->history[panel].scanLine(row));
                 std::memmove(pixels, pixels + 1, 255 * sizeof(QRgb));
                 pixels[255] = spectrumColor(power(panel, binFor(1 - row / 127.0))).rgb();
             }
+    }
+    QColor chartBorder() const
+    {
+        return rackStyle ? rackStyle->lcdRim : color(owner, "border-normal", QPalette::Mid);
+    }
+    QColor chartLabel() const
+    {
+        return rackStyle ? rackStyle->lcdLabel : color(owner, "text-muted", QPalette::WindowText);
+    }
+    QColor chartText() const
+    {
+        return rackStyle ? rackStyle->lcdText : color(owner, "text-primary", QPalette::WindowText);
     }
     QRectF drawAxes(QPainter &painter, const QRectF &bounds)
     {
@@ -306,14 +350,14 @@ class AudioAnalysisWidget::Impl
             bounds.width() - leftMargin - labelHeight / 2 >= metrics.horizontalAdvance("-2.73 s") * 2;
         if (!showHorizontal && !showVertical)
             return bounds;
-        const QRectF plot =
+        const QRectF plotRect =
             bounds.adjusted(leftMargin, showVertical ? labelHeight / 2 : 0,
                             showHorizontal ? -labelHeight / 2 : 0, showHorizontal ? -labelHeight - 4 : 0);
-        painter.setPen(color(owner, "border-normal", QPalette::Mid));
+        painter.setPen(chartBorder());
         if (showHorizontal)
-            painter.drawLine(plot.bottomLeft(), plot.bottomRight());
+            painter.drawLine(plotRect.bottomLeft(), plotRect.bottomRight());
         if (showVertical)
-            painter.drawLine(plot.bottomLeft(), plot.topLeft());
+            painter.drawLine(plotRect.bottomLeft(), plotRect.topLeft());
         const auto frequencyText = [](double frequency)
         {
             return frequency >= 1000 ? QString::number(frequency / 1000, 'g', 3) + " kHz"
@@ -322,17 +366,17 @@ class AudioAnalysisWidget::Impl
         for (unsigned tick = 0; showVertical && tick < 3; ++tick)
         {
             const double fraction = tick / 2.0;
-            if (tick == 1 && plot.height() < labelHeight * 3)
+            if (tick == 1 && plotRect.height() < labelHeight * 3)
                 continue;
             const double frequency = source->logarithmic.load()
-                                         ? 20 * std::pow(std::max(1.0, rate / 40.0), fraction)
-                                         : fraction * rate / 2;
+                                         ? 20 * std::pow(std::max(1.0, plot->rate / 40.0), fraction)
+                                         : fraction * plot->rate / 2;
             const auto text = spectrogram ? frequencyText(frequency)
                                           : QString::number(-90 + fraction * 90, 'f', 0) + " dBFS";
-            const double y = plot.bottom() - fraction * plot.height();
-            painter.setPen(color(owner, "border-normal", QPalette::Mid));
-            painter.drawLine(QPointF(plot.left() - 3, y), QPointF(plot.left(), y));
-            painter.setPen(color(owner, "text-muted", QPalette::WindowText));
+            const double y = plotRect.bottom() - fraction * plotRect.height();
+            painter.setPen(chartBorder());
+            painter.drawLine(QPointF(plotRect.left() - 3, y), QPointF(plotRect.left(), y));
+            painter.setPen(chartLabel());
             painter.drawText(QRectF(bounds.left(), y - labelHeight / 2, labelWidth - 4, labelHeight),
                              Qt::AlignRight | Qt::AlignVCenter,
                              metrics.elidedText(text, Qt::ElideRight, int(labelWidth - 4)));
@@ -340,22 +384,23 @@ class AudioAnalysisWidget::Impl
         for (unsigned tick = 0; showHorizontal && tick < 3; ++tick)
         {
             const double fraction = tick / 2.0;
-            if (tick == 1 && plot.width() < metrics.horizontalAdvance("12 kHz") * 3)
+            if (tick == 1 && plotRect.width() < metrics.horizontalAdvance("12 kHz") * 3)
                 continue;
-            const double x = plot.left() + fraction * plot.width();
-            const auto text = spectrogram ? QString::number((fraction - 1) * 256 * 512 / rate, 'f', 2) + " s"
-                                          : frequencyText(fraction * rate / 2);
-            painter.setPen(color(owner, "border-normal", QPalette::Mid));
-            painter.drawLine(QPointF(x, plot.bottom()), QPointF(x, plot.bottom() + 3));
-            const qreal width = plot.width() / 2;
-            const qreal left = std::clamp(x - width / 2, plot.left(), plot.right() - width);
+            const double x = plotRect.left() + fraction * plotRect.width();
+            const auto text = spectrogram
+                                  ? QString::number((fraction - 1) * 256 * 512 / plot->rate, 'f', 2) + " s"
+                                  : frequencyText(fraction * plot->rate / 2);
+            painter.setPen(chartBorder());
+            painter.drawLine(QPointF(x, plotRect.bottom()), QPointF(x, plotRect.bottom() + 3));
+            const qreal width = plotRect.width() / 2;
+            const qreal left = std::clamp(x - width / 2, plotRect.left(), plotRect.right() - width);
             const auto alignment = tick == 0 ? Qt::AlignLeft : tick == 2 ? Qt::AlignRight : Qt::AlignHCenter;
-            painter.setPen(color(owner, "text-muted", QPalette::WindowText));
-            painter.drawText(QRectF(left, plot.bottom() + 4, width, labelHeight),
+            painter.setPen(chartLabel());
+            painter.drawText(QRectF(left, plotRect.bottom() + 4, width, labelHeight),
                              alignment | Qt::AlignVCenter,
                              metrics.elidedText(text, Qt::ElideRight, int(width)));
         }
-        return plot;
+        return plotRect;
     }
     void drawIntensityScale(QPainter &painter, const QRectF &bounds)
     {
@@ -374,7 +419,7 @@ class AudioAnalysisWidget::Impl
                                 (Common::spectrogramMaximumDb - Common::spectrogramMinimumDb),
                             spectrumColor(1));
         painter.fillRect(bar, gradient);
-        painter.setPen(color(owner, "border-normal", QPalette::Mid));
+        painter.setPen(chartBorder());
         painter.setBrush(Qt::NoBrush);
         painter.drawRect(bar);
         Controls::MeterStyle style;
@@ -382,8 +427,8 @@ class AudioAnalysisWidget::Impl
         style.minimumDb = Common::spectrogramMinimumDb;
         style.maximumDb = Common::spectrogramMaximumDb;
         style.tickBandPixels = bounds.right() - bar.right();
-        style.tickColor = color(owner, "border-normal", QPalette::Mid);
-        style.labelColor = color(owner, "text-muted", QPalette::WindowText);
+        style.tickColor = chartBorder();
+        style.labelColor = chartLabel();
         style.ticks = {{-72, "-72 dBFS"}, {-48, "-48 dBFS"}, {-24, "-24 dBFS"},
                        {-12, "-12 dBFS"}, {0, "0 dBFS"},     {12, "+12 dBFS"}};
         Controls::drawMeterScale(
@@ -391,8 +436,24 @@ class AudioAnalysisWidget::Impl
     }
     void paint(QPainter &painter)
     {
-        painter.fillRect(owner.rect(), color(owner, "surface-panel", QPalette::Base));
         painter.setRenderHint(QPainter::Antialiasing);
+        if (owner.property("wjn.rackDisplay").toBool() || owner.property("wjn.inlineLoudness").toBool())
+        {
+            if (!rackStyle)
+                rackStyle.emplace(owner);
+            const auto &s = *rackStyle;
+            const auto box = QRectF(owner.rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+            painter.fillRect(owner.rect(), s.front);
+            // The LCD already owns its bezel and backdrop materials.
+            const Controls::PaintAppearance bezel(painter, Controls::Appearance::digital);
+            Controls::drawSurface(painter, box, s.lcdFrame, s.lcdRim, s.radius);
+            Controls::drawSurface(painter, box.adjusted(3, 3, -3, -3), s.lcdSurface, s.lcdTrack, s.radius);
+        }
+        else
+        {
+            rackStyle.reset();
+            painter.fillRect(owner.rect(), color(owner, "surface-panel", QPalette::Base));
+        }
         const int margin = owner.style()->pixelMetric(QStyle::PM_LayoutLeftMargin);
         QRectF area = QRectF(owner.rect()).adjusted(margin, margin, -margin, -margin);
         if (source->kind == Kind::loudness)
@@ -430,14 +491,16 @@ class AudioAnalysisWidget::Impl
             {
                 const qreal padding = std::min({margin / 2.0, bounds.width() / 8, bounds.height() / 8});
                 bounds.adjust(padding / 2, padding / 2, -padding / 2, -padding / 2);
-                Controls::drawSurface(painter, bounds, color(owner, "surface-raised", QPalette::Window),
-                                      color(owner, "border-normal", QPalette::Mid),
+                Controls::drawSurface(
+                    painter, bounds,
+                    rackStyle ? rackStyle->lcdTrack : color(owner, "surface-raised", QPalette::Window),
+                    chartBorder(),
                                       owner.style()->pixelMetric(QStyle::PM_DefaultFrameWidth));
                 bounds.adjust(padding, padding, -padding, -padding);
             }
             const QString caption = separate ? role(panel, source->channels) : QStringLiteral("Σ/N");
             painter.setPen(separate ? channelColor(owner, panel)
-                                    : color(owner, "text-primary", QPalette::WindowText));
+                                    : chartText());
             if (!separate && (source->kind == Kind::oscilloscope || overlay))
             {
                 qreal left = bounds.left();
@@ -457,20 +520,35 @@ class AudioAnalysisWidget::Impl
             if (source->kind == Kind::spectrogram || source->kind == Kind::spectrumBars ||
                 source->kind == Kind::spectrumCurve)
                 bounds = drawAxes(painter, bounds);
-            painter.setPen(color(owner, "border-normal", QPalette::Mid));
+            painter.setPen(chartBorder());
             painter.setBrush(Qt::NoBrush);
             painter.drawRect(bounds);
             if (source->kind == Kind::spectrogram)
             {
-                painter.drawImage(bounds, history[panel]);
+                painter.drawImage(bounds, plot->history[panel]);
                 continue;
             }
             painter.save();
             painter.setClipRect(bounds);
-            painter.fillRect(bounds, color(owner, "surface-panel", QPalette::Base));
+            painter.fillRect(bounds, rackStyle ? rackStyle->lcdSurface
+                                               : color(owner, "surface-panel", QPalette::Base));
+            if (rackStyle && bounds.width() >= 150 && bounds.height() >= 70)
+            {
+                painter.setPen(rackStyle->lcdTrack);
+                for (int col = 1; col < 10; ++col)
+                {
+                    const auto x = bounds.left() + col * bounds.width() / 10;
+                    painter.drawLine(QPointF(x, bounds.top()), QPointF(x, bounds.bottom()));
+                }
+                for (int row = 1; row < 6; ++row)
+                {
+                    const auto y = bounds.top() + row * bounds.height() / 6;
+                    painter.drawLine(QPointF(bounds.left(), y), QPointF(bounds.right(), y));
+                }
+            }
             if (source->kind == Kind::oscilloscope)
             {
-                painter.setPen(color(owner, "border-normal", QPalette::Mid));
+                painter.setPen(chartBorder());
                 painter.drawLine(QPointF(bounds.left(), bounds.center().y()),
                                  QPointF(bounds.right(), bounds.center().y()));
                 const unsigned first = separate ? panel : 0;
@@ -480,7 +558,7 @@ class AudioAnalysisWidget::Impl
                     QPainterPath path;
                     for (unsigned sample = 0; sample < 1024; ++sample)
                     {
-                        const double value = wave[channel][(position + sample) % 1024];
+                        const double value = plot->wave[channel][(plot->position + sample) % 1024];
                         const QPointF point(bounds.left() + sample * bounds.width() / 1023,
                                             bounds.center().y() - value * bounds.height() / 2);
                         if (sample == 0)
@@ -518,7 +596,7 @@ class AudioAnalysisWidget::Impl
                     QPainterPath path;
                     for (unsigned bin = 1; bin < 256; ++bin)
                     {
-                        const double value = overlay ? powers[curve][bin * 2] : power(panel, bin * 2);
+                        const double value = overlay ? plot->powers[curve][bin * 2] : power(panel, bin * 2);
                         const double db = value > 0 ? 10 * std::log10(value) : -90;
                         const QPointF point(bounds.left() + bin * bounds.width() / 255,
                                             bounds.bottom() -
@@ -536,9 +614,11 @@ class AudioAnalysisWidget::Impl
             painter.restore();
         }
     }
+#include "RackLoudness.inc"
+
     void paintLoudness(QPainter &painter, const QRectF &area)
     {
-        if (source->numeric.load())
+        if (numericCards())
             return;
         const auto snapshot = source->loudnessSnapshot();
         const std::array values{snapshot.momentaryLufs,   snapshot.shortTermLufs, snapshot.integratedLufs,
@@ -554,13 +634,18 @@ class AudioAnalysisWidget::Impl
                     QString::fromUtf8(preset->id), QString::fromUtf8(preset->displayName),
                     preset->targetIntegratedLufs, preset->alternateTargetHighLufs,
                     preset->maximumTruePeakDbtp};
-        const bool numeric = source->numeric.load();
         const int margin = owner.style()->pixelMetric(QStyle::PM_LayoutLeftMargin);
         const auto height = owner.fontMetrics().height();
         std::vector<unsigned> visible;
+        const auto mask = source->metricMask.load();
         for (unsigned index = 0; index < values.size(); ++index)
-            if (source->metricMask.load() & (1u << index))
+            if (mask & (1u << index))
                 visible.push_back(index);
+        if (owner.property("wjn.inlineLoudness").toBool())
+        {
+            paintRackLoudness(painter, visible, values, names, units, reference);
+            return;
+        }
         if (visible.empty())
             return;
         const unsigned columns = unsigned(visible.size());
@@ -570,16 +655,14 @@ class AudioAnalysisWidget::Impl
             QRectF cell(area.left() + cellIndex * area.width() / columns, area.top(), area.width() / columns,
                         area.height());
             cell.adjust(margin / 2, margin / 2, -margin / 2, -margin / 2);
-            painter.setPen(color(owner, "text-primary", QPalette::WindowText));
+            painter.setPen(chartText());
             painter.drawText(cell, Qt::AlignTop | Qt::AlignHCenter, QString::fromLatin1(names[index]));
             const auto value = values[index];
             const auto text = !value.valid                  ? QStringLiteral("—")
                               : !std::isfinite(value.value) ? QStringLiteral("−∞")
                                                             : QString::number(value.value, 'f', 1) + ' ' +
                                                                   QString::fromLatin1(units[index]);
-            painter.drawText(cell, numeric ? Qt::AlignCenter : Qt::AlignBottom | Qt::AlignHCenter, text);
-            if (numeric)
-                continue;
+            painter.drawText(cell, Qt::AlignBottom | Qt::AlignHCenter, text);
             QRectF bar = cell.adjusted(0, height + margin, -cell.width() / 2, -height - margin);
             Controls::MeterStyle style;
             style.vertical = true;
@@ -587,7 +670,7 @@ class AudioAnalysisWidget::Impl
             style.maximumDb = index == 3 ? 40 : 12;
             style.zones = {{style.maximumDb, color(owner, "accent-primary", QPalette::Highlight),
                             color(owner, "surface-raised", QPalette::Base)}};
-            style.border = color(owner, "border-normal", QPalette::Mid);
+            style.border = chartBorder();
             Controls::drawMeter(painter, bar, value.valid ? value.value : style.minimumDb, std::nullopt,
                                 style);
             const auto line = [&](double target, const QString &label, const QString &token,
@@ -637,7 +720,7 @@ class AudioAnalysisWidget::Impl
             const bool lfe = source->channels >= 6 && channel == 3;
             const double angle = (source->channels == 1 ? 0 : angles[channel]) * std::numbers::pi / 180;
             const double length =
-                Common::MixerPolarCurve::radiusForPower(rms[channel] * rms[channel]) * radius;
+                Common::MixerPolarCurve::radiusForPower(plot->rms[channel] * plot->rms[channel]) * radius;
             const QPointF end(center.x() + std::sin(angle) * length, center.y() - std::cos(angle) * length);
             const QPointF label(center.x() + std::sin(angle) * radius, center.y() - std::cos(angle) * radius);
             painter.setPen(channelColor(owner, channel));
@@ -659,7 +742,7 @@ class AudioAnalysisWidget::Impl
     }
     void polarContour(QPainter &painter, const QRectF &area, QPointF center, double radius)
     {
-        const auto contour = polarCurve.contour();
+        const auto contour = plot->polarCurve.contour();
         const auto stroke = color(owner, "analysis-polar-stroke", QPalette::Highlight);
         if (contour.valid)
         {
@@ -670,10 +753,10 @@ class AudioAnalysisWidget::Impl
             Controls::drawPolarCurve(painter, center, radius, contour.inputRadius, style);
         }
         painter.setBrush(Qt::NoBrush);
-        painter.setPen(QPen(color(owner, "border-normal", QPalette::Mid), 1, Qt::DotLine));
+        painter.setPen(QPen(chartBorder(), 1, Qt::DotLine));
         const double zeroRadius = Common::MixerPolarCurve::radiusForPower(1) * radius;
         painter.drawEllipse(center, zeroRadius, zeroRadius);
-        painter.setPen(color(owner, "text-muted", QPalette::WindowText));
+        painter.setPen(chartLabel());
         painter.drawText(area, Qt::AlignTop | Qt::AlignLeft, "0 dBFS");
         const auto labelHeight = owner.fontMetrics().height();
         const double marker = labelHeight / 3.0;
@@ -690,13 +773,13 @@ class AudioAnalysisWidget::Impl
             if (lfe)
             {
                 const double lfeRadius =
-                    Common::MixerPolarCurve::radiusForPower(rms[channel] * rms[channel]) * radius;
+                    Common::MixerPolarCurve::radiusForPower(plot->rms[channel] * plot->rms[channel]) * radius;
                 if (lfeRadius > 0)
                     painter.drawEllipse(center, lfeRadius, lfeRadius);
             }
             painter.setBrush(ink);
             painter.drawEllipse(point, marker, marker);
-            painter.setPen(lfe ? ink : color(owner, "text-primary", QPalette::WindowText));
+            painter.setPen(lfe ? ink : chartText());
             const QString name = role(channel, source->channels);
             const double width = owner.fontMetrics().horizontalAdvance(name) + marker * 2;
             painter.drawText(QRectF(point.x() - width / 2, point.y() + marker, width, labelHeight),
@@ -712,15 +795,15 @@ AudioAnalysisWidget::AudioAnalysisWidget(std::shared_ptr<Common::AnalysisCapture
 AudioAnalysisWidget::~AudioAnalysisWidget() = default;
 std::array<double, 8> AudioAnalysisWidget::rmsLevels() const
 {
-    return impl_->rms;
+    return impl_->plot->rms;
 }
 double AudioAnalysisWidget::dominantFrequency(unsigned channel) const
 {
     if (channel >= impl_->source->channels)
         return 0;
-    const auto &powers = impl_->powers[channel];
+    const auto &powers = impl_->plot->powers[channel];
     const auto peak = std::max_element(powers.begin() + 1, powers.end());
-    return std::distance(powers.begin(), peak) * double(impl_->rate) / 1024;
+    return std::distance(powers.begin(), peak) * double(impl_->plot->rate) / 1024;
 }
 Common::MeterSnapshot AudioAnalysisWidget::loudnessSnapshot() const
 {
@@ -729,7 +812,7 @@ Common::MeterSnapshot AudioAnalysisWidget::loudnessSnapshot() const
 double AudioAnalysisWidget::overloadDb() const
 {
     return impl_->source->kind == Kind::spectrogram
-               ? Common::analysisOverloadDb(impl_->powers, impl_->source->channels,
+               ? Common::analysisOverloadDb(impl_->plot->powers, impl_->source->channels,
                                             impl_->source->separate.load())
                : 0;
 }
@@ -737,6 +820,8 @@ void AudioAnalysisWidget::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
     impl_->paint(painter);
+    const int margin = style()->pixelMetric(QStyle::PM_LayoutLeftMargin);
+    Controls::drawDisplayFinish(painter, rect().adjusted(margin, margin, -margin, -margin));
 }
 void AudioAnalysisWidget::showEvent(QShowEvent *event)
 {

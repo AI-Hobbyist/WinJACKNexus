@@ -5,7 +5,7 @@
   "language": "zh-CN",
   "domains": {
     "signalSwitch.oscilloscope-stereo": {
-      "name": "示波器 stereo",
+      "name": "示波器 立体声",
       "analysisCombined": "综合模式",
       "analysisSeparate": "分声道模式",
       "analysisLinear": "线性频率",

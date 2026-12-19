@@ -5,7 +5,7 @@
   "language": "ko-KR",
   "domains": {
     "signalSwitch.polar-stereo": {
-      "name": "극좌표 에너지 stereo",
+      "name": "극좌표 에너지 스테레오",
       "analysisCombined": "통합 모드",
       "analysisSeparate": "채널별 모드",
       "analysisLinear": "선형 주파수",

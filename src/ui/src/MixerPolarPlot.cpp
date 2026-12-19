@@ -48,6 +48,8 @@ void drawMixerPolarGrid(QPainter &painter, QPointF center, qreal radius, const Q
         return;
     painter.save();
     painter.setBrush(Qt::NoBrush);
+    Controls::drawDisplayFinish(
+        painter, QRectF(center.x() - radius, center.y() - radius, 2 * radius, 2 * radius), radius);
     for (int ring = 1; ring <= 5; ++ring)
     {
         painter.setPen(QPen(withAccent(themeScope, "chart-grid-ring",
@@ -163,6 +165,7 @@ void drawMixerPolarHandle(QPainter &painter, QPointF point, qreal influenceRadiu
         polarColor(themeScope, surfaceRole, selected ? QColor("#42a8ff") : QColor("#2e9dff")),
         accent));
     painter.drawEllipse(point, 10, 10);
+    Controls::drawDisplayFinish(painter, QRectF(point.x() - 10, point.y() - 10, 20, 20), 10);
     painter.restore();
 }
 

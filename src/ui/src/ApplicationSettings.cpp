@@ -29,6 +29,21 @@ namespace {
 
 constexpr int defaultFrameRate = 60;
 
+ApplicationSettings::RackFanMode normalizedFanMode(int mode) noexcept
+{
+    using Mode = ApplicationSettings::RackFanMode;
+    return mode == int(Mode::stationary) || mode == int(Mode::constant) ? Mode(mode) : Mode::signal;
+}
+
+double normalizedFanWindow(double seconds) noexcept
+{
+    if (!std::isfinite(seconds))
+        return 2.0;
+    const auto range = std::clamp(seconds, ApplicationSettings::minFanWindowSeconds,
+                                  ApplicationSettings::maxFanWindowSeconds);
+    return std::round(range * 10.0) / 10.0;
+}
+
 int normalizedFrameRate(int framesPerSecond) noexcept
 {
     switch (framesPerSecond) {
@@ -52,6 +67,18 @@ ApplicationSettings& ApplicationSettings::instance()
 ApplicationSettings::ApplicationSettings()
 {
     QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("WinJACKNexus"), QStringLiteral("Application"));
+    bool ok = false;
+    const auto appearance = settings.value(QStringLiteral("rackAppearance")).toString();
+    rackAppearance_ =
+        appearance == QStringLiteral("digital") ? RackAppearance::digital : RackAppearance::hardware;
+    const auto mode = settings.value(QStringLiteral("rackFanMode"), int(RackFanMode::signal)).toInt(&ok);
+    rackFanMode_ = ok ? normalizedFanMode(mode) : RackFanMode::signal;
+    const int speed = settings.value(QStringLiteral("rackFanSpeedPercent"), 50).toInt(&ok);
+    rackFanSpeedPercent_ = ok ? std::clamp(speed, 1, 100) : 50;
+    const auto seconds = settings.value(QStringLiteral("rackFanWindowSeconds"), 2.0).toDouble(&ok);
+    rackFanWindowSeconds_ = ok ? normalizedFanWindow(seconds) : 2.0;
+    rackSoundsEnabled_ = settings.value(QStringLiteral("rackSoundsEnabled"), false).toBool();
+    rackSoundDevice_ = settings.value(QStringLiteral("rackSoundDevice")).toString();
     frameRate_ = normalizedFrameRate(settings.value(QStringLiteral("frameRate"), defaultFrameRate).toInt());
     peakValueRefreshMilliseconds_ = std::clamp(
         settings.value(QStringLiteral("peakValueRefreshMilliseconds"), 50).toInt(), 8, 1000);
@@ -64,6 +91,107 @@ ApplicationSettings::ApplicationSettings()
     processPriorityClass_ = GetPriorityClass(GetCurrentProcess());
     // Do not launch children with a priority that the OS rejected at startup.
     settings.setValue(QStringLiteral("processPriorityClass"), processPriorityClass_);
+}
+
+ApplicationSettings::RackAppearance ApplicationSettings::rackAppearance() const noexcept
+{
+    return rackAppearance_;
+}
+
+void ApplicationSettings::setRackAppearance(RackAppearance appearance)
+{
+    const auto mode = appearance == RackAppearance::digital ? appearance : RackAppearance::hardware;
+    if (mode == rackAppearance_)
+        return;
+    rackAppearance_ = mode;
+    QSettings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("WinJACKNexus"),
+              QStringLiteral("Application"))
+        .setValue(QStringLiteral("rackAppearance"),
+                  mode == RackAppearance::digital ? QStringLiteral("digital") : QStringLiteral("hardware"));
+    Q_EMIT rackAppearanceChanged(mode);
+}
+
+ApplicationSettings::RackFanMode ApplicationSettings::rackFanMode() const noexcept
+{
+    return rackFanMode_;
+}
+
+void ApplicationSettings::setRackFanMode(RackFanMode mode)
+{
+    mode = normalizedFanMode(int(mode));
+    if (mode == rackFanMode_)
+        return;
+    rackFanMode_ = mode;
+    QSettings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("WinJACKNexus"),
+              QStringLiteral("Application"))
+        .setValue(QStringLiteral("rackFanMode"), int(mode));
+    Q_EMIT rackFanModeChanged(mode);
+}
+
+int ApplicationSettings::rackFanSpeedPercent() const noexcept
+{
+    return rackFanSpeedPercent_;
+}
+
+void ApplicationSettings::setRackFanSpeedPercent(int percent)
+{
+    percent = std::clamp(percent, 1, 100);
+    if (percent == rackFanSpeedPercent_)
+        return;
+    rackFanSpeedPercent_ = percent;
+    QSettings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("WinJACKNexus"),
+              QStringLiteral("Application"))
+        .setValue(QStringLiteral("rackFanSpeedPercent"), percent);
+    Q_EMIT rackFanSpeedPercentChanged(percent);
+}
+
+double ApplicationSettings::rackFanWindowSeconds() const noexcept
+{
+    return rackFanWindowSeconds_;
+}
+
+void ApplicationSettings::setRackFanWindowSeconds(double seconds)
+{
+    const auto normalized = normalizedFanWindow(seconds);
+    if (normalized == rackFanWindowSeconds_)
+        return;
+    rackFanWindowSeconds_ = normalized;
+    QSettings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("WinJACKNexus"),
+              QStringLiteral("Application"))
+        .setValue(QStringLiteral("rackFanWindowSeconds"), normalized);
+    Q_EMIT rackFanWindowSecondsChanged(normalized);
+}
+
+bool ApplicationSettings::rackSoundsEnabled() const noexcept
+{
+    return rackSoundsEnabled_;
+}
+
+void ApplicationSettings::setRackSoundsEnabled(bool enabled)
+{
+    if (enabled == rackSoundsEnabled_)
+        return;
+    rackSoundsEnabled_ = enabled;
+    QSettings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("WinJACKNexus"),
+              QStringLiteral("Application"))
+        .setValue(QStringLiteral("rackSoundsEnabled"), enabled);
+    Q_EMIT rackSoundsEnabledChanged(enabled);
+}
+
+QString ApplicationSettings::rackSoundDevice() const
+{
+    return rackSoundDevice_;
+}
+
+void ApplicationSettings::setRackSoundDevice(const QString &endpoint)
+{
+    if (rackSoundDevice_ == endpoint)
+        return;
+    rackSoundDevice_ = endpoint;
+    QSettings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("WinJACKNexus"),
+              QStringLiteral("Application"))
+        .setValue(QStringLiteral("rackSoundDevice"), endpoint);
+    Q_EMIT rackSoundDeviceChanged(endpoint);
 }
 
 int ApplicationSettings::frameRate() const noexcept

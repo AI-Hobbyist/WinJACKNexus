@@ -5,7 +5,7 @@
   "language": "en-US",
   "domains": {
     "signalSwitch.spectrum-bars-stereo": {
-      "name": "Spectrum Bars stereo",
+      "name": "Spectrum Bars Stereo",
       "analysisCombined": "Combined",
       "analysisSeparate": "Per channel",
       "analysisLinear": "Linear frequency",

@@ -27,6 +27,7 @@
 #include <WinJACKNexus/Patchbay/Core/Snapshot.hpp>
 #include <WinJACKNexus/UI/ApplicationSettings.hpp>
 #include <WinJACKNexus/UI/Controls.hpp>
+#include <WinJACKNexus/UI/RackStyle.hpp>
 #include <WinJACKNexus/UI/LocalizedText.hpp>
 #include <WinJACKNexus/UI/NativeWindowUtils.hpp>
 #include <WinJACKNexus/UI/ThemeManagementDialog.hpp>
@@ -35,7 +36,11 @@
 #include <WinJACKNexus/UI/TrayController.hpp>
 
 #include <mod_patchbay/PatchbayCanvas.hpp>
+#include <mod_patchbay/RackArchive.hpp>
+#include <mod_patchbay/RackSession.hpp>
+#include <mod_patchbay/RackWindow.hpp>
 #include <mod_patchbay/VirtualGraph.hpp>
+#include <WinJACKNexus/Common/SplitterState.hpp>
 #include <mod_patchbay/LocalizedDialogs.hpp>
 
 #include <cerrno>
@@ -66,8 +71,12 @@
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QScrollBar>
+#include <QScreen>
 #include <QScrollArea>
 #include <QTabWidget>
+#include <QTabBar>
+#include <QHBoxLayout>
+#include <QGraphicsItem>
 #include <QTreeWidget>
 #include <QToolBar>
 #include <QTimer>
@@ -94,6 +103,7 @@
 #include "Service.hpp"
 
 namespace {
+namespace Rack = WinJACKNexus::Patchbay::Rack;
 
 QString patchText(const char* key,const char* english,const QVariantMap& arguments={}) {
 	return WinJACKNexus::UI::localizedText("patchbay",key,english,arguments);
@@ -114,15 +124,51 @@ template<class... Arguments> QAction* patchAction(QMenu* menu,const char* key,co
 	action->setData(QString::fromUtf8(key));
 	bindPatchText(action,"text",key,english); return action;
 }
+#include "RackNavigation.inc"
+#include "RackMigrationNotice.inc"
+
+QString deckCategory(const QString &name)
+{
+    if (name == "Control Deck")
+        return WinJACKNexus::UI::localizedText("signalSwitch", "title", "Control Deck");
+    static const std::map<QString, const char *> labels{{"Routing", "category.deck.routing"},
+                                                        {"Analysis", "category.deck.analysis"},
+                                                        {"Oscilloscope", "category.deck.oscilloscope"},
+                                                        {"Spectrogram", "category.deck.spectrogram"},
+                                                        {"Polar Energy", "category.deck.polar"},
+                                                        {"Spectrum Bars", "category.deck.bars"},
+                                                        {"Spectrum Curve", "category.deck.curve"},
+                                                        {"Meters", "category.deck.meters"},
+                                                        {"Loudness", "category.deck.loudness"},
+                                                        {"Peak", "category.deck.peak"},
+                                                        {"Gain", "category.deck.gain"},
+                                                        {"Playback", "category.deck.playback"}};
+    const auto match = labels.find(name);
+    return match == labels.end() ? name : patchText(match->second, name.toUtf8().constData());
+}
+
 QString categoryDisplayName(const QString& identity) {
+    if (identity == "Control Deck" || identity.startsWith("Control Deck / "))
+    {
+        auto path = identity.split(" / ");
+        for (auto &level : path)
+            level = deckCategory(level);
+        return path.join(" / ");
+    }
 	if (identity==QStringLiteral("Audio Adapter")) return patchText("category.adapter","Audio adapter");
 	if (identity==QStringLiteral("Windows Native Driver")) return patchText("category.windowsDriver","Windows native drivers");
 	if (identity==QStringLiteral("Sub Graph")) return patchText("category.subgraph","Subgraph");
 	if (identity==QStringLiteral("Sub Graph Interface")) return patchText("category.interface","Subgraph interfaces");
+    if (identity == "Native Fx")
+        return patchText("category.nativeFx", "Native Fx");
+    if (identity.compare("MIDI Tools", Qt::CaseInsensitive) == 0)
+        return patchText("category.midiTools", "MIDI Tools");
 	if (identity==QStringLiteral("Meter")) return patchText("category.meter","Meters");
 	if (identity==QStringLiteral("Digital Mixer")) return patchText("category.mixer","Mixer");
     if (identity == QStringLiteral("Classic Mixer"))
-        return WinJACKNexus::UI::localizedText("classicMixer", "name", "Classic Mixer");
+        return patchText("category.classicMixer", "Classic Mixer");
+    if (identity == QStringLiteral("Signal Splitter"))
+        return patchText("category.splitter", "Signal splitters");
 	if (identity==QStringLiteral("Patchbay")) return patchText("category.patchbay","Patchbay");
 	if (identity==QStringLiteral("jackclient")) return patchText("category.jackClient","JACK client");
 	if (identity==QStringLiteral("根目录")) return patchText("category.root","Root directory");
@@ -158,6 +204,15 @@ void setItemCapabilities(QTreeWidgetItem *item, uint32_t capabilities, uint32_t 
 
 QString libraryItemIdentity(const QTreeWidgetItem* item) {
 	return item->data(0,libraryIdentityRole).toString();
+}
+
+QString libraryCategoryLabel(const QTreeWidgetItem *item)
+{
+    const auto *parent = item;
+    while (parent->parent())
+        parent = parent->parent();
+    return libraryItemIdentity(parent) == "Control Deck" ? deckCategory(libraryItemIdentity(item))
+                                                         : categoryDisplayName(libraryItemIdentity(item));
 }
 
 QSettings patchbaySettings()
@@ -232,7 +287,7 @@ QTreeWidgetItem* addCategory(QTreeWidget* tree, const QString& name)
 {
 	auto* category = new QTreeWidgetItem(tree, { name });
 	category->setData(0,libraryIdentityRole,name);
-	category->setText(0,categoryDisplayName(name));
+    category->setText(0, libraryCategoryLabel(category));
 	category->setToolTip(0,category->text(0));
 	category->setExpanded(true);
 	return category;
@@ -242,7 +297,7 @@ QTreeWidgetItem* addCategory(QTreeWidgetItem* parent, const QString& name, bool 
 {
 	auto* category = new QTreeWidgetItem(parent, { name });
 	category->setData(0,libraryIdentityRole,name);
-	category->setText(0,categoryDisplayName(name));
+    category->setText(0, libraryCategoryLabel(category));
 	category->setToolTip(0,category->text(0));
 	category->setExpanded(expanded);
 	return category;
@@ -302,8 +357,11 @@ void restoreExpandedCategories(QTreeWidget* tree, const QVariantMap& states)
 
 void addSubGraphItem(QTreeWidgetItem* category)
 {
-	auto* item = new QTreeWidgetItem(category, { patchText("graph.defaultName","Subgraph") });
-	item->setData(0,Qt::UserRole+21,QVariantMap{{"domain",QByteArray("patchbay")},{"key",QByteArray("graph.defaultName")},{"english",QByteArray("Subgraph")}});
+	auto *item = new QTreeWidgetItem(category, {patchText("graph.defaultName", "Rack")});
+    item->setData(0, Qt::UserRole + 21,
+                  QVariantMap{{"domain", QByteArray("patchbay")},
+                              {"key", QByteArray("graph.defaultName")},
+                              {"english", QByteArray("Rack")}});
 	item->setData(0, Qt::UserRole + 2, QStringLiteral("Sub Graph"));
     setItemCapabilities(item, WJN_NODE_JACK_NODE | WJN_NODE_VIRT_NODE, 0);
 }
@@ -373,6 +431,11 @@ QVariantMap builtinNodeDisplay(const QString &path, std::uint32_t, const QString
         const char *description;
     };
     static constexpr Display displays[]{
+        {"mod_vst_host.dll", "patchbay", "node.vstHost", "Run a VST2 or VST3 plug-in in a separate process."},
+        {"mod_signal_splitter.dll", "patchbay", "node.splitter", "Copy an input group to multiple outputs."},
+        {"mod_signal_sum.dll", "patchbay", "node.sum", "Sum multiple input groups at unity gain."},
+        {"mod_midi_splitter.dll", "patchbay", "node.midiSplitter", "Copy each MIDI event to active outputs."},
+        {"mod_midi_sum.dll", "patchbay", "node.midiSum", "Merge MIDI events in time and input order."},
         {"mod_wasapi_in.dll", "adapter", "node.wasapiIn",
          "Routes a shared-mode WASAPI capture device into JACK."},
         {"mod_wasapi_out.dll", "adapter", "node.wasapiOut",
@@ -468,7 +531,13 @@ struct SubGraphPortSet final
     WinJACKNexus::Audio::JackClient client;
     std::vector<SubGraphInterfacePort> ports;
     std::vector<WinJACKNexus::Patchbay::Core::ConnectionInfo> routes;
-    std::vector<PatchbayInterfaceInfo> interfaces;
+    struct Interface
+    {
+        PatchbayInterfaceInfo info;
+        Graph::PowerHandle power;
+    };
+    std::vector<Interface> interfaces;
+    Graph::PowerHandle ioPower = std::make_shared<Graph::Power>();
     std::vector<Graph::Port> modulePorts;
     std::vector<Graph::Processor> processors;
     Graph graph;
@@ -570,8 +639,8 @@ struct SubGraphPortSet final
         std::vector<PatchbayInterfaceInfo> result;
         for (const auto &port : interfaces)
         {
-            if (port.id.substr(0, port.id.rfind('/')) == context)
-                result.push_back(port);
+            if (port.info.id.substr(0, port.info.id.rfind('/')) == context)
+                result.push_back(port.info);
         }
         return result;
     }
@@ -579,9 +648,10 @@ struct SubGraphPortSet final
     Graph::Topology topology() const
     {
         Graph::Topology result;
+        result.sampleRate = sampleRate;
         result.ports = modulePorts;
         result.processors = processors;
-        for (const auto &interfaceNode : interfaces)
+        for (const auto &[interfaceNode, power] : interfaces)
         {
             const bool audio = interfaceNode.kind == WinJACKNexus::Patchbay::Core::PortKind::audio;
             result.ports.push_back(
@@ -591,7 +661,9 @@ struct SubGraphPortSet final
                  static_cast<uint32_t>(audio ? WJN_NODE_PORT_AUDIO : WJN_NODE_PORT_MIDI),
                  audio ? 1u : 0u,
                  WJN_NODE_PORT_INPUT,
-                 true});
+                 true,
+                                    false,
+                                    power});
         }
         for (const auto &route : routes)
         {
@@ -679,6 +751,8 @@ struct SubGraphPortSet final
         {
             return true;
         }
+        if (!graph.canRoute(source, destination))
+            return false;
         const bool active = client.isActive();
         if (active && !pause())
             return false;
@@ -1393,11 +1467,30 @@ public:
               break;
           }
       }
+        auto displayName = QString::fromUtf8(info.name);
+      if (mode == WJN_NODE_MODE_VIRT &&
+          QFileInfo(modulePath).fileName().compare(QStringLiteral("mod_vst_host.dll"), Qt::CaseInsensitive) ==
+              0)
+      {
+          // Use the same instance title as VSTProcess. Reading settings from a
+          // running host would trigger a state capture on every graph refresh.
+          const auto saved = QJsonDocument::fromJson(QByteArray::fromStdString(settingsJson)).object();
+          auto title = saved.value("clientName").toString().trimmed();
+          if (title.isEmpty())
+              title = saved.value("internalPluginName").toString().trimmed();
+          if (title.isEmpty())
+              title = QFileInfo(saved.value("path").toString()).completeBaseName();
+          if (!title.isEmpty())
+          {
+              displayName = title;
+              display.clear();
+          }
+      }
       return std::unique_ptr<LoadedModuleNode>(new LoadedModuleNode(
           library, node, destroyNode, createSettingsWidget, destroySettingsWidget,
           createSettingsView, destroySettingsView, showNodeGui, nativeFx,
           expectedClientId == nullptr ? std::string{} : std::string(expectedClientId), modulePath,
-          index, category, QString::fromUtf8(info.name), std::move(themeLease),
+          index, category, displayName, std::move(themeLease),
           std::move(languageLease), std::move(display), mode, contract.processing));
   }
 
@@ -1526,6 +1619,13 @@ public:
             return mode_ == WJN_NODE_MODE_VIRT;
         }
 
+        QString controlDeckId() const
+        {
+            const auto &entries = WinJACKNexus::ControlDeck::Service::instance().endpoints;
+            const auto it = entries.constFind(node_);
+            return it == entries.cend() ? QString{} : it->id;
+        }
+
         void synchronizeControlDeck(PatchbayCanvas *canvas) const
         {
             auto &service = WinJACKNexus::ControlDeck::Service::instance();
@@ -1558,9 +1658,14 @@ public:
             };
         }
 
+        void setRackMuted(bool muted)
+        {
+            rackPower_->muted.store(muted, std::memory_order_release);
+        }
+
         WinJACKNexus::Patchbay::VirtualGraph::Processor virtualProcessor() const
         {
-            return {clientId(), node_, processing_};
+            return {clientId(), node_, processing_, rackPower_};
         }
 
         std::vector<WinJACKNexus::Patchbay::VirtualGraph::Port> virtualPorts() const
@@ -1571,6 +1676,7 @@ public:
             const auto count = processing_->portCount(node_);
             if (count > 4096)
                 return result;
+            const bool velocity = QFileInfo(modulePath()).completeBaseName() == "mod_midi_spilit";
             for (uint32_t index = 0; index < count; ++index)
             {
                 WjnNodePortV1 port{};
@@ -1579,9 +1685,42 @@ public:
                     port.structSize != sizeof(port))
                     return {};
                 result.push_back({clientId() + ":port-" + std::to_string(port.id), clientId(),
-                                  port.id, port.type, port.channels, port.direction, false});
+                                  port.id,
+                                  port.type, port.channels, port.direction, false,
+                                  velocity && port.direction == WJN_NODE_PORT_OUTPUT});
             }
             return result;
+        }
+
+        void bindSplitterHost(Rack::Session *session)
+        {
+            using Callback = const char *(*)(void *, const char *);
+            using Bind = void (*)(WinJACKNexus::Node::INode *, void *, Callback);
+            const auto bind = reinterpret_cast<Bind>(GetProcAddress(library_, "wjn_bind_splitter_host"));
+            if (!bind)
+                return;
+            splitterSession_ = session;
+            bind(node_, this, [](void *self, const char *json) -> const char * {
+                auto &owner = *static_cast<LoadedModuleNode *>(self);
+                auto *rack = owner.splitterSession_.data();
+                if (!rack || !rack->request || !json)
+                    return nullptr;
+                const auto data = QJsonDocument::fromJson(QByteArray(json)).object();
+                const auto result = rack->request(owner.contextId(), owner.clientId(), data);
+                owner.splitterReply_ = QJsonDocument(result).toJson(QJsonDocument::Compact);
+                return owner.splitterReply_.constData();
+            });
+        }
+
+        QJsonObject rackRequest(const QJsonObject &request) const
+        {
+            using Request = const char *(*)(WinJACKNexus::Node::INode *, const char *);
+            const auto invoke = reinterpret_cast<Request>(GetProcAddress(library_, "wjn_rack_request"));
+            if (!invoke)
+                return {};
+            const auto data = QJsonDocument(request).toJson(QJsonDocument::Compact);
+            const auto *result = invoke(node_, data.constData());
+            return result ? QJsonDocument::fromJson(QByteArray(result)).object() : QJsonObject{};
         }
 
         std::string classicMixerRevision() const
@@ -1592,23 +1731,27 @@ public:
             return read ? std::to_string(read(node_)) : std::string{};
         }
 
+    void updateVirtualLabel(WinJACKNexus::Patchbay::Core::ClientInfo &client) const
+        {
+            client.name = displayName().toStdString();
+            const auto &deck = WinJACKNexus::ControlDeck::Service::instance();
+            if (const auto endpoint = deck.endpoints.constFind(node_); endpoint != deck.endpoints.cend())
+                client.alias = deck.label(*endpoint).toStdString();
+            if (isClassicMixerModule(modulePath_) && getNodeClientId_)
+            {
+                const auto *name = getNodeClientId_(node_);
+                if (name && *name && QString::fromUtf8(name) != QString(name_).remove(' '))
+                    client.name = name;
+            }
+        }
+
         void appendVirtualSnapshot(WinJACKNexus::Patchbay::Core::Snapshot &snapshot) const
         {
             if (!isVirtual())
                 return;
             WinJACKNexus::Patchbay::Core::ClientInfo client;
             client.id = clientId();
-            client.name = name_.toStdString();
-            const auto &switchEndpoints = WinJACKNexus::ControlDeck::Service::instance().endpoints;
-            if (const auto endpoint = switchEndpoints.constFind(node_); endpoint != switchEndpoints.cend())
-                client.alias = WinJACKNexus::ControlDeck::Service::instance().label(*endpoint).toStdString();
-            if (isClassicMixerModule(modulePath_) &&
-                getNodeClientId_ != nullptr)
-            {
-                const auto *displayName = getNodeClientId_(node_);
-                if (displayName != nullptr && displayName[0] != '\0')
-                    client.name = displayName;
-            }
+        updateVirtualLabel(client);
             snapshot.clients.push_back(std::move(client));
             const auto descriptions = virtualPorts();
             for (uint32_t index = 0; index < descriptions.size(); ++index)
@@ -1769,8 +1912,12 @@ private:
 
         uint32_t mode_ = WJN_NODE_MODE_JACK;
         const WjnNodeVirtualApiV1 *processing_{};
+        WinJACKNexus::Patchbay::VirtualGraph::PowerHandle rackPower_ =
+            std::make_shared<WinJACKNexus::Patchbay::VirtualGraph::Power>();
         HMODULE library_ = nullptr;
         WinJACKNexus::Node::INode *node_ = nullptr;
+        QPointer<Rack::Session> splitterSession_;
+        QByteArray splitterReply_;
         DestroyNode destroyNode_ = nullptr;
         CreateSettingsWidget createSettingsWidget_ = nullptr;
         DestroySettingsWidget destroySettingsWidget_ = nullptr;
@@ -2015,6 +2162,8 @@ bool isDigitalMixerModule(const QString& path)
     return QFileInfo(path).fileName().compare(QStringLiteral("mod_digital_mixer.dll"), Qt::CaseInsensitive) == 0;
 }
 
+#include "RackArchiveActions.inc"
+
 class PatchbayNode final : public WinJACKNexus::Node::INode {
 public:
 	explicit PatchbayNode(bool offline=false):offline_(offline) {}
@@ -2089,14 +2238,24 @@ public:
 			window_->resize(1440, 860);
 			PatchbayCanvas::applyTheme(false);
 
-			auto connectJackPort = [this](const std::string& source, const std::string& destination) {
-				return jackObserver_.isOpen()
-					&& WinJACKNexus::Audio::JackApi::instance().connect(jackObserver_.nativeHandle(), source.c_str(), destination.c_str()) == 0;
-			};
-			auto disconnectJackPort = [this](const std::string& source, const std::string& destination) {
-				if (jackObserver_.isOpen())
-					WinJACKNexus::Audio::JackApi::instance().disconnect(jackObserver_.nativeHandle(), source.c_str(), destination.c_str());
-			};
+            auto connectJackPort = [this](const std::string &source, const std::string &destination) {
+                if (!jackObserver_.isOpen())
+                    return false;
+                auto &api = WinJACKNexus::Audio::JackApi::instance();
+                const auto client = jackObserver_.nativeHandle();
+                auto freePort = [&](const std::string &name) {
+                    auto *port = api.portByName(client, name.c_str());
+                    if (!port)
+                        return false;
+                    const auto **peers = api.portGetConnections(port);
+                    const bool available = !peers || !peers[0];
+                    api.freeMemory(peers);
+                    return available;
+                };
+                if (!freePort(source) || !freePort(destination))
+                    return false;
+                return api.connect(client, source.c_str(), destination.c_str()) == 0;
+            };
 			auto* canvas = new PatchbayCanvas(window_);
             WinJACKNexus::ControlDeck::Service::instance().edited = [owner = QPointer<PatchbayCanvas>(canvas)] {
                 if (owner)
@@ -2107,11 +2266,19 @@ public:
 				return jackObserver_.isOpen()
 					&& WinJACKNexus::Audio::JackApi::instance().disconnect(jackObserver_.nativeHandle(), source.c_str(), destination.c_str()) == 0;
 			});
-			auto* canvasTabs = new WinJACKNexus::UI::Controls::TabField(window_);
-			canvasTabs->setTabsClosable(true);
+        auto *graphPanel = new QWidget(window_);
+            auto *graphLayout = new QVBoxLayout(graphPanel);
+            graphLayout->setContentsMargins(0, 0, 0, 0);
+            graphLayout->setSpacing(0);
+            auto *pathBar = new QWidget(graphPanel);
+            graphLayout->addWidget(pathBar);
+            auto *canvasTabs = new WinJACKNexus::UI::Controls::TabField(graphPanel);
+            canvasTabs->tabBar()->hide();
+            graphLayout->addWidget(canvasTabs, 1);
 			canvasTabs->addTab(canvas, patchText("graph.main","Main graph"));
 			if (auto* manager=WinJACKNexus::UI::I18nManager::installed()) manager->bind(canvasTabs,[canvasTabs,canvas] { canvasTabs->setTabText(canvasTabs->indexOf(canvas),patchText("graph.main","Main graph")); });
-			window_->setCentralWidget(canvasTabs);
+        auto *breadcrumbs = new GraphBreadcrumbs(pathBar, canvasTabs);
+            window_->setCentralWidget(graphPanel);
 			window_->setDockNestingEnabled(true);
 
 			auto* nodeDock = new WinJACKNexus::UI::Controls::DockPanel(
@@ -2144,8 +2311,116 @@ public:
 				return clientIds;
 			};
 			nodeTree->setProperty("filterQuery", nodeFilter->text());
-			auto subGraphCanvases = std::make_shared<std::map<std::string, QPointer<PatchbayCanvas>>>();
+            auto subGraphCanvases = std::make_shared<Rack::Canvases>();
+            auto *rack = new Rack::Session(canvas, subGraphCanvases, window_);
+            rack->modules = [this] {
+                std::vector<Rack::Module> records;
+                for (const auto &node : loadedModuleNodes_)
+                {
+                    if (!node->isVirtual())
+                        continue;
+                    const auto type = QFileInfo(node->modulePath()).completeBaseName();
+                    const bool sum = type == "mod_signal_sum" || type == "mod_midi_sum";
+                    records.push_back(
+                        {node->contextId(),
+                         node->clientId(),
+                         node->displayName(),
+                         categoryDisplayName(node->category()),
+                         node->category() == "Native Fx" ? QStringLiteral("native/") + type : type,
+                         true,
+                         node->hasCustomGui() && !node->isMeterProbe(),
+                         sum || type == "mod_signal_splitter" || type == "mod_midi_splitter",
+                         sum,
+                         {},
+                         node->controlDeckId()});
+                }
+                for (const auto &record : unloadedModuleRecords_)
+                {
+                    if (record.contextId == "main")
+                        continue;
+                    const auto type = QFileInfo(record.modulePath).completeBaseName();
+                    const auto plugin =
+                        QJsonDocument::fromJson(QByteArray::fromStdString(record.settingsJson))
+                            .object()
+                            .value("path")
+                            .toString();
+                    records.push_back({record.contextId,
+                                       record.clientId,
+                                       plugin.isEmpty() ? type : QFileInfo(plugin).completeBaseName(),
+                                       {},
+                                       type,
+                                       false,
+                                       false,
+                                       false,
+                                       false,
+                                       record.ports});
+                }
+                return records;
+            };
+            auto rackNode = [this](const std::string &context, const std::string &id) -> LoadedModuleNode * {
+                for (const auto &node : loadedModuleNodes_)
+                    if (node->contextId() == context && node->clientId() == id)
+                        return node.get();
+                return nullptr;
+            };
+            rack->showEditor = [this, rackNode](const auto &context, const auto &client) {
+                auto *node = rackNode(context, client);
+                return node && node->hasCustomGui() && !node->isMeterProbe() && node->showGui(window_);
+            };
+            if (auto *language = WinJACKNexus::UI::I18nManager::installed())
+            {
+                language->bind(rack, [rack] { rack->invalidate(); });
+                QObject::connect(language, &WinJACKNexus::UI::I18nManager::languageChanged, rack,
+                                 [canvas, subGraphCanvases, rackNode,
+                                  active = language->effectiveLanguage()](const QString &locale) mutable {
+                                     // Module-lease notifications also publish revisions. Do not
+                                     // touch graph layout unless the language actually changes.
+                                     if (active == locale)
+                                         return;
+                                     active = locale;
+                                     canvas->setSnapshot(canvas->snapshot());
+                                     canvas->refreshInspector();
+                                     for (const auto &[context, graph] : *subGraphCanvases)
+                                     {
+                                         if (!graph)
+                                             continue;
+                                         auto snapshot = graph->snapshot();
+                                         for (auto &client : snapshot.clients)
+                                             if (auto *node = rackNode(context, client.id))
+                                                 node->updateVirtualLabel(client);
+                                         graph->setSnapshot(snapshot);
+                                         graph->refreshInspector();
+                                     }
+                                 });
+            }
             auto subGraphPorts = subGraphPorts_;
+            rack->applyMute = [subGraphPorts, rackNode](const auto &context, const auto &id, bool muted) {
+                if (id == "@io")
+                {
+                    const auto entry = subGraphPorts->find(context);
+                    if (entry == subGraphPorts->end() || !entry->second)
+                        return false;
+                    entry->second->ioPower->muted.store(muted, std::memory_order_release);
+                    return true;
+                }
+                auto *node = rackNode(context, id);
+                if (!node || !node->isVirtual())
+                    return false;
+                node->setRackMuted(muted);
+                return true;
+            };
+            rack->readPeak = [subGraphPorts](const std::string &context, const std::string &id) {
+                const auto root = subGraphPorts->find(rootSubGraphContext(context));
+                if (root == subGraphPorts->end() || !root->second || !root->second->clockReady.load())
+                    return -1.0f;
+                auto &graph = root->second->graph;
+                return graph.takePeak(graph.slot(id));
+            };
+            rack->clock = [this] {
+                return jackObserver_.isOpen() ? Rack::Clock{true, int(jackObserver_.sampleRate()),
+                                                            int(jackObserver_.bufferSize())}
+                                              : Rack::Clock{};
+            };
             auto restoredSubGraphs =
                 std::make_shared<std::map<std::string, PatchbaySubGraphProject>>();
             auto refreshNodeLibrary = std::make_shared<std::function<void()>>();
@@ -2215,7 +2490,7 @@ public:
                 const auto horizontal=nodeTree->horizontalScrollBar()->value();
                 const auto update=[&](auto&& self,QTreeWidgetItem* item)->void {
                     if (item->data(0,libraryIdentityRole).isValid()) {
-                        const auto full=categoryDisplayName(libraryItemIdentity(item));
+                        const auto full = libraryCategoryLabel(item);
                         item->setText(0,full); item->setToolTip(0,full);
                     }
                     const auto display=item->data(0,Qt::UserRole+21).toMap();
@@ -2245,7 +2520,9 @@ public:
 				});
 			});
 			auto updateSubGraphTabTitle = std::make_shared<std::function<void(PatchbayCanvas*, const std::string&, const QString&)>>();
-			*updateSubGraphTabTitle = [canvasTabs, subGraphCanvases](PatchbayCanvas* parentCanvas, const std::string& subGraphId, const QString& name) {
+			*updateSubGraphTabTitle = [breadcrumbs, canvasTabs,
+                                       subGraphCanvases](PatchbayCanvas *parentCanvas,
+                                                         const std::string &subGraphId, const QString &name) {
 				if (parentCanvas == nullptr)
 					return;
 				const auto contextId = parentCanvas->sceneContext().id + "/" + subGraphId;
@@ -2254,11 +2531,15 @@ public:
 					return;
 				const auto tabIndex = canvasTabs->indexOf(child->second.data());
 				if (tabIndex >= 0)
-					canvasTabs->setTabText(tabIndex, name.isEmpty() ? patchText("graph.defaultName","Subgraph") : name);
+					canvasTabs->setTabText(tabIndex,
+                                           name.isEmpty() ? patchText("graph.defaultName", "Rack") : name);
+                breadcrumbs->request();
 			};
-			auto removeSubGraph = std::make_shared<std::function<bool(PatchbayCanvas*, const std::string&)>>();
-            *removeSubGraph = [this, canvasTabs, subGraphCanvases, subGraphPorts](
-                                  PatchbayCanvas *parentCanvas, const std::string &subGraphId) {
+			auto removeSubGraph =
+                std::make_shared<std::function<bool(PatchbayCanvas *, const std::string &, bool)>>();
+            *removeSubGraph = [this, breadcrumbs, canvasTabs, subGraphCanvases,
+                               subGraphPorts](PatchbayCanvas *parentCanvas, const std::string &subGraphId,
+                                              bool deleting) {
                 if (parentCanvas == nullptr)
                     return false;
                 const auto contextId = parentCanvas->sceneContext().id + "/" + subGraphId;
@@ -2271,8 +2552,12 @@ public:
                 {
                     if (!belongsToSubTree(id) || portSet == nullptr)
                         continue;
-					for (const auto& interfaceNode : portSet->interfaces)
-						removedPortIds.insert(interfaceNode.portId);
+            for (const auto &[interfaceNode, power] : portSet->interfaces)
+                    {
+                        removedPortIds.insert(interfaceNode.portId);
+                        if (!interfaceNode.externalPortId.empty())
+                            removedPortIds.insert(interfaceNode.externalPortId);
+                    }
                 }
                 const auto root = subGraphPorts->find(rootContextId);
                 if (root != subGraphPorts->end() && root->second)
@@ -2301,7 +2586,7 @@ public:
                                removedPortIds.contains(route.destinationPortId);
                     });
                     std::erase_if(portSet.interfaces, [&](const auto &port) {
-                        return removedPortIds.contains(port.portId);
+                        return removedPortIds.contains(port.info.portId);
                     });
                     std::erase_if(portSet.modulePorts, [&](const auto &port) {
                         return removedNodes.contains(port.owner);
@@ -2323,6 +2608,12 @@ public:
                     if (contextId == rootContextId)
                         portSet.client.close();
                 }
+        if (auto *current = dynamic_cast<PatchbayCanvas *>(canvasTabs->currentWidget());
+                    current && belongsToSubTree(current->sceneContext().id))
+                    canvasTabs->setCurrentWidget(parentCanvas);
+                if (deleting)
+                    parentCanvas->forgetRemovedPorts(removedPortIds);
+                breadcrumbs->request();
                 std::erase_if(loadedModuleNodes_, [&](const auto &node) {
                     return belongsToSubTree(node->contextId());
                 });
@@ -2357,7 +2648,7 @@ public:
             auto clearSubGraphs = [canvas, removeSubGraph] {
                 const auto nodes = canvas->subGraphNodes();
                 for (const auto& node : nodes)
-					(*removeSubGraph)(canvas, node.id);
+					(*removeSubGraph)(canvas, node.id, false);
 				canvas->restoreSubGraphNodes({});
             };
             using CreateModuleNode =
@@ -2367,7 +2658,10 @@ public:
 			auto configureCanvasInteractions = std::make_shared<std::function<void(PatchbayCanvas*)>>();
 			auto openSubGraph = std::make_shared<std::function<void(PatchbayCanvas*, const std::string&)>>();
 			const std::weak_ptr<std::function<void(PatchbayCanvas*, const std::string&)>> openSubGraphWeak = openSubGraph;
-			*openSubGraph = [canvasTabs, subGraphCanvases, subGraphPorts, restoredSubGraphs, refreshNodeLibrary, updateSubGraphTabTitle, removeSubGraph, openSubGraphWeak, connectJackPort, disconnectJackPort, createModuleNode, configureCanvasInteractions, this](PatchbayCanvas* parentCanvas, const std::string& subGraphId) {
+			*openSubGraph = [rack, canvas, canvasTabs, subGraphCanvases, subGraphPorts, restoredSubGraphs,
+                             refreshNodeLibrary, updateSubGraphTabTitle, removeSubGraph, openSubGraphWeak,
+                             createModuleNode, configureCanvasInteractions,
+                             this](PatchbayCanvas *parentCanvas, const std::string &subGraphId) {
 				if (parentCanvas == nullptr || !parentCanvas->isSubGraphNode(subGraphId))
 					return;
 				const auto contextId = parentCanvas->sceneContext().id + "/" + subGraphId;
@@ -2381,7 +2675,9 @@ public:
 							canvasTabs->setCurrentIndex(tabIndex);
 						} else {
 							const auto title = parentCanvas->subGraphName(subGraphId);
-							canvasTabs->setCurrentIndex(canvasTabs->addTab(existing->second.data(), title.isEmpty() ? patchText("graph.defaultName","Subgraph") : title));
+							canvasTabs->setCurrentIndex(canvasTabs->addTab(
+                                existing->second.data(),
+                                title.isEmpty() ? patchText("graph.defaultName", "Rack") : title));
 						}
 						return;
 					}
@@ -2393,6 +2689,7 @@ public:
 				context.title = parentCanvas->subGraphName(subGraphId);
 				context.isSubGraph = true;
 				auto* childCanvas = new PatchbayCanvas(context, canvasTabs);
+                rack->watch(childCanvas);
 				QPointer<PatchbayCanvas> childCanvasGuard(childCanvas);
 				QPointer<PatchbayCanvas> parentCanvasGuard(parentCanvas);
 				const bool isTopLevel = isTopLevelSubGraphContext(contextId);
@@ -2400,7 +2697,10 @@ public:
                 const bool hadBackend = subGraphPorts->contains(contextId);
                 auto &backend = (*subGraphPorts)[contextId];
                 if (!backend)
+                {
                     backend = std::make_shared<SubGraphPortSet>();
+                    backend->ioPower->muted.store(canvas->rackLayout().muted(contextId, "@io"));
+                }
                 backend->offline = offline_;
                 if (isTopLevel &&
                     !backend->openBoundary("WinJACKNexus-SubGraph-" + jackSafeToken(contextId)))
@@ -2416,6 +2716,12 @@ public:
                     return;
                 }
 
+                childCanvas->setConnectionValidator(
+                    [subGraphPorts, rootContextId](const auto &source, const auto &destination) {
+                        const auto portSet = subGraphPorts->find(rootContextId);
+                        return portSet != subGraphPorts->end() && portSet->second &&
+                               portSet->second->graph.canRoute(source, destination);
+                    });
                 childCanvas->setConnectionConnectHandler([subGraphPorts, rootContextId](
                                                              const std::string &source,
                                                              const std::string &destination) {
@@ -2499,9 +2805,9 @@ public:
                             }
                             interfaceNode.externalPortId = external;
                         }
-                        portSet->interfaces.push_back(interfaceNode);
+                        portSet->interfaces.push_back({interfaceNode, portSet->ioPower});
                         if (!isTopLevel)
-                            rootPortSet->interfaces.push_back(interfaceNode);
+                            rootPortSet->interfaces.push_back({interfaceNode, portSet->ioPower});
                         if (!rootPortSet->rebuild() || !rootPortSet->resume(active))
                         {
                             portSet->interfaces.pop_back();
@@ -2528,11 +2834,11 @@ public:
                     if (portSet == subGraphPorts->end() || portSet->second == nullptr)
                         return;
 					const auto interfaceNode = std::find_if(portSet->second->interfaces.begin(), portSet->second->interfaces.end(), [&interfaceId](const auto& value) {
-						return value.id == interfaceId;
+						return value.info.id == interfaceId;
 					});
                     if (interfaceNode != portSet->second->interfaces.end())
                     {
-                        const auto oldPortId = interfaceNode->portId;
+                        const auto oldPortId = interfaceNode->info.portId;
                         if (isTopLevel)
                         {
                             const auto port = std::find_if(
@@ -2546,7 +2852,7 @@ public:
                             {
                                 const auto *renamedPortId = port->port.name();
                                 if (renamedPortId)
-                                    interfaceNode->externalPortId = renamedPortId;
+                                    interfaceNode->info.externalPortId = renamedPortId;
                             }
                             else if (!portSet->second->offline)
                             {
@@ -2561,7 +2867,7 @@ public:
                                 return;
                             }
                         }
-                        interfaceNode->name = name;
+                        interfaceNode->info.name = name;
                         if (!isTopLevel)
                         {
                             if (const auto rootPortSet = subGraphPorts->find(rootContextId);
@@ -2572,10 +2878,10 @@ public:
                                     std::find_if(rootPortSet->second->interfaces.begin(),
                                                  rootPortSet->second->interfaces.end(),
                                                  [&interfaceId](const auto &value) {
-                                                     return value.id == interfaceId;
+                                                     return value.info.id == interfaceId;
                                                  });
                                 if (rootInterface != rootPortSet->second->interfaces.end())
-									rootInterface->name = name;
+									rootInterface->info.name = name;
                             }
                         }
                         if (!parentCanvasGuard.isNull())
@@ -2592,11 +2898,11 @@ public:
 						return false;
 					auto& portSet = *contextPortSet->second;
 					const auto interfaceNode = std::find_if(portSet.interfaces.begin(), portSet.interfaces.end(), [&interfaceId](const auto& value) {
-						return value.id == interfaceId;
+						return value.info.id == interfaceId;
 					});
 					if (interfaceNode == portSet.interfaces.end())
 						return false;
-					const auto portId = interfaceNode->portId;
+					const auto portId = interfaceNode->info.portId;
                     const auto root = subGraphPorts->find(rootContextId);
                     if (root == subGraphPorts->end() || !root->second)
                         return false;
@@ -2607,7 +2913,7 @@ public:
                     const auto previousInterfaces = rootSet.interfaces;
                     const auto previousRoutes = rootSet.routes;
                     std::erase_if(rootSet.interfaces,
-                                  [&](const auto &value) { return value.id == interfaceId; });
+                                  [&](const auto &value) { return value.info.id == interfaceId; });
                     std::erase_if(rootSet.routes, [&](const auto &value) {
                         return value.sourcePortId == portId || value.destinationPortId == portId;
                     });
@@ -2648,21 +2954,22 @@ public:
                         {
                             const auto previous = std::find_if(
                                 previousInterfaces.begin(), previousInterfaces.end(),
-                                [&](const auto &value) { return value.id == interfaceId; });
+                                [&](const auto &value) { return value.info.id == interfaceId; });
                             if (previous != previousInterfaces.end())
                             {
                                 const auto definition = std::find_if(
                                     subGraphInterfaceDefinitions().begin(),
                                     subGraphInterfaceDefinitions().end(), [&](const auto &value) {
-                                        return previous->type == QLatin1String(value.type);
+                                        return previous->info.type == QLatin1String(value.type);
                                     });
                                 portSet.ports.emplace_back();
                                 auto &port = portSet.ports.back();
-                                port.id = previous->portId;
-                                port.kind = previous->kind;
+                                port.id = previous->info.portId;
+                                port.kind = previous->info.kind;
                                 port.isInput = definition->flags == JackPortIsInput;
                                 if (!port.port.registerPort(
-                                        portSet.client, previous->name.toUtf8().constData(),
+                                        portSet.client,
+                                                            previous->info.name.toUtf8().constData(),
                                         definition->jackType, definition->flags))
                                 {
                                     portSet.ports.pop_back();
@@ -2674,7 +2981,7 @@ public:
                         if (!isTopLevel)
                             portSet.interfaces.push_back(*std::find_if(
                                 previousInterfaces.begin(), previousInterfaces.end(),
-                                [&](const auto &value) { return value.id == interfaceId; }));
+                                [&](const auto &value) { return value.info.id == interfaceId; }));
                         rootSet.rebuild();
                         rootSet.resume(active);
                         return false;
@@ -2683,6 +2990,9 @@ public:
                         parentCanvasGuard->setSubGraphInterfaces(
                             subGraphId, portSet.contextInterfaces(contextId));
                     return true;
+                });
+                childCanvas->setRackOpenHandler([rack, contextId](const std::string &id) {
+                    rack->openWindow(contextId + "/" + id, false);
                 });
                 childCanvas->setSubGraphNodeDoubleClickHandler([openSubGraphWeak, childCanvasGuard](
                                                                    const std::string &childId) {
@@ -2697,9 +3007,13 @@ public:
 					if (!childCanvasGuard.isNull())
 						(*updateSubGraphTabTitle)(childCanvasGuard.data(), childId, name);
 				});
-				childCanvas->setSubGraphNodeRemovedHandler([removeSubGraph, childCanvasGuard](const std::string& childId) {
-					return !childCanvasGuard.isNull() && (*removeSubGraph)(childCanvasGuard.data(), childId);
-				});
+                childCanvas->setSubGraphNodeRemovedHandler(
+                    [removeSubGraph, childCanvasGuard, canvas](const std::string &id) {
+                        if (!childCanvasGuard || !(*removeSubGraph)(childCanvasGuard.data(), id, true))
+                            return false;
+                        canvas->rackLayout().removeTree(childCanvasGuard->sceneContext().id + "/" + id);
+                        return true;
+                    });
 				childCanvas->setSubGraphNodeDropHandler([childCanvas](const QString& name, const QPointF& position) {
 					return !childCanvas->addSubGraph(name, position).empty();
 				});
@@ -2743,12 +3057,7 @@ public:
                 else if (const auto savedPorts = subGraphPorts->find(contextId);
                          savedPorts != subGraphPorts->end() && savedPorts->second != nullptr)
                 {
-                    std::vector<PatchbayInterfaceInfo> contextInterfaces;
-                    const auto interfacePrefix = contextId + "/interface-";
-                    std::copy_if(savedPorts->second->interfaces.cbegin(), savedPorts->second->interfaces.cend(),
-					             std::back_inserter(contextInterfaces), [&interfacePrefix](const auto& interfaceNode) {
-						return interfaceNode.id.starts_with(interfacePrefix);
-					             });
+                    auto contextInterfaces = savedPorts->second->contextInterfaces(contextId);
 					childCanvas->setInterfaceNodes(contextInterfaces);
 					parentCanvas->setSubGraphInterfaces(subGraphId, std::move(contextInterfaces));
                 }
@@ -2761,7 +3070,7 @@ public:
 					childCanvas->addInterfaceNode(QStringLiteral("midi_in"), {});
                 }
                 const auto tabTitle = context.title.isEmpty()
-                                          ? patchText("graph.defaultName", "Subgraph")
+                                          ? patchText("graph.defaultName", "Rack")
                                           : context.title;
                 const auto tabIndex = canvasTabs->addTab(childCanvas, tabTitle);
 				subGraphCanvases->emplace(contextId, childCanvas);
@@ -2804,6 +3113,76 @@ public:
 				canvasTabs->setCurrentIndex(0);
 				return true;
 			};
+            rack->showGraph = [canvas, canvasTabs, openSubGraph, subGraphCanvases,
+                               this](const std::string &context, const std::string &client) {
+                auto *target = canvas;
+                if (!context.empty() && context != "main")
+                {
+                    const auto slash = context.rfind('/');
+                    const auto parent = context.substr(0, slash);
+                    const auto owner = subGraphCanvases->find(parent);
+                    if (parent != "main" && (owner == subGraphCanvases->end() || !owner->second))
+                        return;
+                    (*openSubGraph)(parent == "main" ? canvas : owner->second.data(),
+                                    context.substr(slash + 1));
+                    const auto child = subGraphCanvases->find(context);
+                    if (child == subGraphCanvases->end() || !child->second)
+                        return;
+                    target = child->second.data();
+                }
+                if (window_->isMinimized())
+                    window_->showNormal();
+                else
+                    window_->show();
+                canvasTabs->setCurrentWidget(target);
+                if (!client.empty())
+                {
+                    target->selectNode(client);
+                    for (auto *item : target->scene()->selectedItems())
+                        target->ensureVisible(item);
+                }
+                window_->raise();
+                window_->activateWindow();
+                target->setFocus(Qt::OtherFocusReason);
+            };
+            auto rackWindows = std::make_shared<std::vector<QPointer<Rack::RackWindow>>>();
+            rack->openWindow = [rack, rackWindows, owner = window_](const std::string &context,
+                                                                    bool separate) {
+                std::erase_if(*rackWindows, [](const auto &item) { return item.isNull(); });
+                Rack::RackWindow *window = nullptr;
+                if (!separate)
+                    for (const auto &item : *rackWindows)
+                    {
+                        if (!window || item->isActiveWindow())
+                            window = item.data();
+                        if (item->target() == context)
+                        {
+                            window = item.data();
+                            break;
+                        }
+                    }
+                if (!window)
+                {
+                    // An owned Win32 popup stays above its owner even after raise().
+                    // Use independent top-levels and keep lifetime tied to the editor.
+                    window = new Rack::RackWindow(rack);
+                    QObject::connect(owner.data(), &QObject::destroyed, window, [window] { delete window; });
+                    rackWindows->push_back(window);
+                }
+                window->locate(context);
+                if (window->isMinimized())
+                    window->showNormal();
+                window->show();
+                window->raise();
+                window->activateWindow();
+            };
+            canvas->setRackOpenHandler([rack](const auto &id) { rack->openWindow("main/" + id, false); });
+            auto *quickRackMenu = new QMenu(window_);
+            quickRackMenu->setObjectName("patchbay.quickRack");
+            bindPatchText(quickRackMenu, "title", "rack.title", "Rack");
+            QObject::connect(quickRackMenu, &QMenu::aboutToShow, rack,
+                             [quickRackMenu, rack] { populateQuickRackMenu(quickRackMenu, rack); });
+            WinJACKNexus::UI::TrayController::setQuickAccessRackMenu(quickRackMenu);
 			QPointer<PatchbayCanvas> canvasGuard(canvas);
 			canvas->setSubGraphNodeDoubleClickHandler([openSubGraph, canvasGuard](const std::string& subGraphId) {
 				if (canvasGuard.isNull())
@@ -2817,9 +3196,12 @@ public:
 				if (!canvasGuard.isNull())
 					(*updateSubGraphTabTitle)(canvasGuard.data(), subGraphId, name);
 			});
-			canvas->setSubGraphNodeRemovedHandler([removeSubGraph, canvasGuard](const std::string& subGraphId) {
-				return !canvasGuard.isNull() && (*removeSubGraph)(canvasGuard.data(), subGraphId);
-			});
+            canvas->setSubGraphNodeRemovedHandler([removeSubGraph, canvasGuard](const std::string &id) {
+                if (!canvasGuard || !(*removeSubGraph)(canvasGuard.data(), id, true))
+                    return false;
+                canvasGuard->rackLayout().removeTree(canvasGuard->sceneContext().id + "/" + id);
+                return true;
+            });
 			canvas->setSubGraphNodeDropHandler([canvas](const QString& name, const QPointF& position) {
 				return !canvas->addSubGraph(name, position).empty();
 			});
@@ -2834,17 +3216,6 @@ public:
 							canvasTabs->setCurrentIndex(activeTab);
 					}
 
-			});
-			QObject::connect(canvasTabs, &QTabWidget::tabCloseRequested, window_, [canvasTabs, refreshNodeLibrary](int index) {
-				if (index <= 0)
-					return;
-				auto* widget = canvasTabs->widget(index);
-				canvasTabs->removeTab(index);
-				if (widget != nullptr)
-					widget->hide();
-				QTimer::singleShot(0, canvasTabs, [refreshNodeLibrary] {
-					(*refreshNodeLibrary)();
-				});
 			});
 			auto lastObservedJackGraph = std::make_shared<Snapshot>();
 			auto hasObservedJackGraph = std::make_shared<bool>(false);
@@ -2955,6 +3326,7 @@ public:
                 ensureSystemClient(snapshot);
 				return applyJackSnapshot(std::move(snapshot));
             };
+#include "RackSplitterHost.inc"
             auto pollJackGraph = [this, canRefreshJackGraph, applyJackSnapshot,
                                   lastObservedJackGraph, hasObservedJackGraph] {
                 if (!jackObserver_.isOpen() || !canRefreshJackGraph())
@@ -3000,7 +3372,8 @@ public:
                     graphRefreshPending_.store(true, std::memory_order_release);
                 }
             };
-            auto restoreModuleRecords = [this, subGraphPorts, restoredSubGraphs, subGraphCanvases,
+            auto restoreModuleRecords = [this, canvas, rack, subGraphPorts, restoredSubGraphs,
+                                         subGraphCanvases,
                                          refreshTrayNodeGuiEntries](
                                             const std::vector<PatchbayProjectModule> &modules) {
                 unloadedModuleRecords_.clear();
@@ -3080,6 +3453,7 @@ public:
                     node->setContextId(module.contextId);
                     if (root)
                     {
+                        node->setRackMuted(canvas->rackLayout().muted(module.contextId, module.clientId));
                         const auto ports = node->virtualPorts();
                         if (ports.empty() || !root->attach(node->virtualProcessor(), ports))
                         {
@@ -3087,6 +3461,7 @@ public:
                             continue;
                         }
                     }
+                    node->bindSplitterHost(rack);
                     loadedModuleNodes_.push_back(std::move(node));
                 }
                 for (const auto &[id, project] : *restoredSubGraphs)
@@ -3116,7 +3491,7 @@ public:
                 restoredSubGraphs->clear();
                 (*refreshTrayNodeGuiEntries)();
             };
-            *createModuleNode = [this, subGraphPorts, refreshJackGraph, refreshTrayNodeGuiEntries,
+            *createModuleNode = [this, rack, subGraphPorts, refreshJackGraph, refreshTrayNodeGuiEntries,
                                  window = window_.data()](
                                     PatchbayCanvas *targetCanvas, const QString &modulePath,
                                     std::uint32_t index, const QPointF &position,
@@ -3184,6 +3559,7 @@ public:
                     if (ports.empty() || !root->attach(node->virtualProcessor(), ports))
                         return false;
                 }
+                node->bindSplitterHost(rack);
                 loadedModuleNodes_.push_back(std::move(node));
                 (*refreshTrayNodeGuiEntries)();
                 targetCanvas->markProjectDirty();
@@ -3304,7 +3680,38 @@ public:
 
 				auto selectedClient = std::make_shared<std::string>();
 				auto selectedSettingsContainer = std::make_shared<QPointer<QWidget>>();
-                *configureCanvasInteractions = [this, canvasTabs, selectionTitle, categoryValue,
+				auto collectSubGraphs = [canvas, subGraphCanvases] {
+                    std::vector<PatchbaySubGraphProject> projects;
+                    projects.push_back({canvas->sceneContext(), canvas->subGraphNodes(),
+                                        canvas->interfaceNodes(), canvas->savedLogicalConnections()});
+                    for (const auto &[contextId, child] : *subGraphCanvases)
+                    {
+                        if (!child.isNull())
+                            projects.push_back({child->sceneContext(), child->subGraphNodes(),
+                                                child->interfaceNodes(), child->savedLogicalConnections()});
+                    }
+                    return projects;
+                };
+                auto loadedModuleRecords = [this] {
+                    std::vector<PatchbayProjectModule> modules = unloadedModuleRecords_;
+                    modules.reserve(loadedModuleNodes_.size());
+                    for (const auto &node : loadedModuleNodes_)
+                    {
+                        PatchbayProjectModule module{node->modulePath(), node->index(), node->clientId(),
+                                                     node->settingsJson(), node->contextId()};
+                        if (node->isVirtual())
+                        {
+                            Snapshot snapshot;
+                            node->appendVirtualSnapshot(snapshot);
+                            module.ports = std::move(snapshot.ports);
+                        }
+                        modules.push_back(std::move(module));
+                    }
+                    return modules;
+                };
+#include "RackArchiveMenu.inc"
+                *configureCanvasInteractions = [this, rackFile, rack, canvas, canvasTabs, selectionTitle,
+                                                categoryValue,
                                                 splitCheck, propertyForm, properties, showGuiButton,
                                                 selectedClient, selectedModuleNode,
                                                 selectedSettingsContainer, inspector,
@@ -3313,6 +3720,19 @@ public:
                                                    PatchbayCanvas *targetCanvas) {
                     if (targetCanvas == nullptr)
                         return;
+            QObject::connect(canvasTabs, &QTabWidget::currentChanged, targetCanvas,
+                                     [canvasTabs, targetCanvas] {
+                                         if (canvasTabs->currentWidget() == targetCanvas)
+                                             targetCanvas->refreshInspector();
+                                     });
+                    targetCanvas->setRackFileHandler(
+                        [targetCanvas, rackFile](const std::string &id, const QPointF &position, bool save) {
+                            rackFile(targetCanvas, id, position, save);
+                        });
+                    targetCanvas->setSubGraphDeviceMenu(
+                        [rack, targetCanvas](QMenu &menu, const std::string &id) {
+                            rack->populateDeviceMenu(menu, targetCanvas->sceneContext().id + "/" + id);
+                        });
                     targetCanvas->setNodeAddMenuHandler([targetCanvas, createModuleNode](
                                                             QMenu &menu, const QPointF &position) {
                         QTreeWidget library;
@@ -3382,7 +3802,7 @@ public:
                                 ModuleNodeInfo{{}, {}, (*node)->modulePath(), (*node)->index()};
                             return true;
                         },
-                        [this, subGraphPorts, refreshJackGraph, refreshTrayNodeGuiEntries,
+                        [this, canvas, subGraphPorts, refreshJackGraph, refreshTrayNodeGuiEntries,
                          selectedModuleNode](const std::string &clientId) {
                             if (std::any_of(loadedModuleNodes_.cbegin(), loadedModuleNodes_.cend(),
                                             [&clientId](const auto &node) {
@@ -3399,6 +3819,7 @@ public:
                                 if (root == subGraphPorts->end() || !root->second ||
                                     !root->second->detach(clientId))
                                     return false;
+                                canvas->rackLayout().erase(node->contextId(), clientId);
                             }
                             if (*selectedModuleNode != nullptr &&
                                 (*selectedModuleNode)->ownsClient(clientId))
@@ -3440,7 +3861,7 @@ public:
                                                        copiedModuleNode_.index, position, {});
                         });
                     targetCanvas->setBatchModuleNodeHandlers(
-                        [this](
+                        [this, canvas](
                             const std::string &clientId) -> std::optional<PatchbayModuleCopyInfo> {
                             const auto node =
                                 std::find_if(loadedModuleNodes_.cbegin(), loadedModuleNodes_.cend(),
@@ -3450,14 +3871,33 @@ public:
                             if (node == loadedModuleNodes_.cend() ||
                                 isDigitalMixerModule((*node)->modulePath()))
                                 return std::nullopt;
-                            return PatchbayModuleCopyInfo{
-                                (*node)->modulePath(), (*node)->index(),
-                                QString::fromStdString((*node)->settingsJson())};
+                            PatchbayModuleCopyInfo info{(*node)->modulePath(), (*node)->index(),
+                                                        QString::fromStdString((*node)->settingsJson())};
+                            const auto &cabinets = canvas->rackLayout().cabinets;
+                            if (const auto cabinet = cabinets.find((*node)->contextId());
+                                cabinet != cabinets.end())
+                            {
+                                const auto device = cabinet->second.devices.find(clientId);
+                                if (device != cabinet->second.devices.end())
+                                    info.rackLayout = device->second;
+                            }
+                            return info;
                         },
-                        [targetCanvas, createModuleNode](const PatchbayModuleCopyInfo &node,
-                                                         const QPointF &position) {
-                            return (*createModuleNode)(targetCanvas, node.modulePath, node.index,
-                                                       position, node.settingsJson);
+                        [this, canvas, targetCanvas, createModuleNode](const PatchbayModuleCopyInfo &node,
+                                                                       const QPointF &position) {
+                            if (!(*createModuleNode)(targetCanvas, node.modulePath, node.index, position,
+                                                     node.settingsJson))
+                                return false;
+                            if (targetCanvas->sceneContext().isSubGraph &&
+                                node.rackLayout != Rack::DeviceLayout{})
+                            {
+                                loadedModuleNodes_.back()->setRackMuted(node.rackLayout.muted);
+                                canvas->rackLayout().copyDevice(node.rackLayout,
+                                                                targetCanvas->sceneContext().id,
+                                                                loadedModuleNodes_.back()->clientId());
+                                canvas->invalidateRack();
+                            }
+                            return true;
                         });
                     targetCanvas->setNodeSelectionHandler(
                         [this, canvasTabs, targetCanvas, selectionTitle, categoryValue, splitCheck,
@@ -3471,7 +3911,11 @@ public:
                             {
                                 if (*selectedModuleNode != nullptr)
                                 {
-                                    (*selectedModuleNode)->clearSettingsView();
+                                    if (std::any_of(loadedModuleNodes_.begin(), loadedModuleNodes_.end(),
+                                                    [&](const auto &node) {
+                                                        return node.get() == *selectedModuleNode;
+                                                    }))
+                                        (*selectedModuleNode)->clearSettingsView();
                                     *selectedModuleNode = nullptr;
                                 }
                                 else if (*selectedSettingsContainer != nullptr)
@@ -3491,7 +3935,9 @@ public:
                             properties->setEnabled(selected);
                             showGuiButton->setVisible(true);
                             showGuiButton->setEnabled(false);
-                            selectionTitle->setText(selected ? QString::fromStdString(client->name)
+                            selectionTitle->setText(selected ? QString::fromStdString(client->alias.empty()
+                                                                                          ? client->name
+                                                                                          : client->alias)
                                                              : QString());
                             const auto module =
                                 selected ? std::find_if(loadedModuleNodes_.cbegin(),
@@ -3566,10 +4012,13 @@ public:
                                      }
                                      (*module)->showGui(window_.data());
                                  });
+        const auto activeCanvas = [canvasTabs]() {
+                    return static_cast<PatchbayCanvas *>(canvasTabs->currentWidget());
+                };
                 QObject::connect(splitCheck, &QCheckBox::toggled, canvas,
-                                 [canvas, selectedClient](bool checked) {
-                                     if (!selectedClient->empty())
-                                         canvas->setClientSplit(*selectedClient, checked);
+                                 [activeCanvas, selectedClient](bool checked) {
+                                     if (activeCanvas() && !selectedClient->empty())
+                                         activeCanvas()->setClientSplit(*selectedClient, checked);
                                  });
 
                 QObject::connect(nodeFilter, &QLineEdit::textChanged, nodeTree,
@@ -3613,23 +4062,47 @@ public:
                     QObject::connect(core, &WinJACKNexus::UI::ThemeCore::themeChanged, fitButton,
                                      applyFitTheme);
                 toolbar->addWidget(fitButton);
+                auto *rackButton = patchButton("rack.title", "Rack", toolbar);
+                rackButton->setObjectName("patchbay.openRack");
+                rackButton->setFixedHeight(30);
+                QObject::connect(rackButton, &QAbstractButton::clicked, window_, [rack, canvasTabs] {
+                    const auto *current = dynamic_cast<PatchbayCanvas *>(canvasTabs->currentWidget());
+                    rack->openWindow(current ? current->sceneContext().id : "main", false);
+                });
+                toolbar->addWidget(rackButton);
                 auto *zoomControl = new WinJACKNexus::UI::Controls::ZoomControl(toolbar);
                 toolbar->addWidget(zoomControl);
-                QObject::connect(search, &QLineEdit::textChanged, canvas,
-                                 &PatchbayCanvas::setSearchQuery);
+        QObject::connect(search, &QLineEdit::textChanged, canvas,
+                                 [activeCanvas](const QString &query) {
+                                     if (auto *graph = activeCanvas())
+                                         graph->setSearchQuery(query);
+                                 });
+                const auto graphAction = [activeCanvas](auto action) {
+                    return [activeCanvas, action] {
+                        if (auto *graph = activeCanvas())
+                            (graph->*action)();
+                    };
+                };
                 QObject::connect(fitButton, &QPushButton::clicked, canvas,
-                                 &PatchbayCanvas::zoomFit);
-                QObject::connect(zoomControl,
-                                 &WinJACKNexus::UI::Controls::ZoomControl::zoomInRequested, canvas,
-                                 &PatchbayCanvas::zoomIn);
-                QObject::connect(zoomControl,
-                                 &WinJACKNexus::UI::Controls::ZoomControl::zoomOutRequested, canvas,
-                                 &PatchbayCanvas::zoomOut);
-                QObject::connect(zoomControl,
-                                 &WinJACKNexus::UI::Controls::ZoomControl::zoomResetRequested,
-                                 canvas, &PatchbayCanvas::zoomReset);
-                QObject::connect(canvas, &PatchbayCanvas::zoomChanged, zoomControl,
-                                 &WinJACKNexus::UI::Controls::ZoomControl::setZoomFactor);
+                                 graphAction(&PatchbayCanvas::zoomFit));
+                using Zoom = WinJACKNexus::UI::Controls::ZoomControl;
+                QObject::connect(zoomControl, &Zoom::zoomInRequested, canvas,
+                                 graphAction(&PatchbayCanvas::zoomIn));
+                QObject::connect(zoomControl, &Zoom::zoomOutRequested, canvas,
+                                 graphAction(&PatchbayCanvas::zoomOut));
+                QObject::connect(zoomControl, &Zoom::zoomResetRequested, canvas,
+                                 graphAction(&PatchbayCanvas::zoomReset));
+                const auto activateGraph = [activeCanvas, search, zoomControl] {
+                    if (auto *graph = activeCanvas())
+                    {
+                        graph->setSearchQuery(search->text());
+                        zoomControl->setZoomFactor(graph->transform().m11());
+                        QObject::connect(graph, &PatchbayCanvas::zoomChanged, zoomControl,
+                                         &Zoom::setZoomFactor, Qt::UniqueConnection);
+                    }
+                };
+                QObject::connect(canvasTabs, &QTabWidget::currentChanged, zoomControl, activateGraph);
+                activateGraph();
                 auto *scanVstAction = new QAction(window_);
                 bindPatchText(scanVstAction, "text", "action.scanVst", "Scan VST");
                 QObject::connect(
@@ -3667,29 +4140,9 @@ public:
                     });
                 auto *fileMenu = patchMenu(window_->menuBar(), "menu.file", "File");
 				auto currentProject = std::make_shared<QString>();
-				auto collectSubGraphs = [canvas, subGraphCanvases] {
-					std::vector<PatchbaySubGraphProject> projects;
-                    projects.push_back({canvas->sceneContext(), canvas->subGraphNodes(),
-                                        canvas->interfaceNodes(),
-                                        canvas->savedLogicalConnections()});
-                    for (const auto &[contextId, child] : *subGraphCanvases)
-                    {
-                        if (!child.isNull())
-                            projects.push_back({child->sceneContext(), child->subGraphNodes(),
-                                                child->interfaceNodes(),
-                                                child->savedLogicalConnections()});
-                    }
-                    return projects;
-				};
-                saveEditorGraphs_ = [this, collectSubGraphs] {
+                saveEditorGraphs_ = [this, canvas, collectSubGraphs] {
                     editorGraphRecords_ = collectSubGraphs();
-                };
-                auto loadedModuleRecords = [this] {
-                    std::vector<PatchbayProjectModule> modules = unloadedModuleRecords_;
-                    modules.reserve(loadedModuleNodes_.size());
-                    for (const auto &node : loadedModuleNodes_)
-                        modules.push_back({ node->modulePath(), node->index(), node->clientId(), node->settingsJson(), node->contextId() });
-					return modules;
+                    editorRackLayout_ = canvas->rackLayout();
                 };
                 auto syncModuleProjectState = [canvas, loadedModuleRecords, this] {
                     if (!moduleRecordsEqual(savedModuleRecords_, loadedModuleRecords()))
@@ -3706,14 +4159,30 @@ public:
 					}
                 };
                 auto saveProject = [canvas, currentProject, loadedModuleRecords, collectSubGraphs, subGraphCanvases, this](bool saveAs, bool showError) {
+            auto destination = *currentProject;
 					if (saveAs || currentProject->isEmpty()) {
-						const auto path = PatchbayDialogs::projectFile(window_,true,*currentProject);
+						const auto initial = destination.isEmpty() ? canvas->migrationSource() : destination;
+                        const auto path = PatchbayDialogs::projectFile(window_, true, initial);
 						if (path.isEmpty())
 							return false;
-						*currentProject = path.endsWith(QStringLiteral(".wjnproj"), Qt::CaseInsensitive) ? path : path + QStringLiteral(".wjnproj");
+						destination = path.endsWith(QStringLiteral(".wjnproj"), Qt::CaseInsensitive)
+                                          ? path
+                                          : path + QStringLiteral(".wjnproj");
 					}
 					const auto modules = loadedModuleRecords();
-					if (canvas->saveProject(*currentProject, modules, collectSubGraphs())) {
+					if (!canvas->migrationSource().isEmpty() &&
+                        QFileInfo(destination) == QFileInfo(canvas->migrationSource()))
+                    {
+                        if (showError)
+                            PatchbayDialogs::message(
+                                window_, QMessageBox::Warning, "error.saveTitle", "Save failed",
+                                "rack.migrate.original",
+                                "Choose a different file to preserve the original project.");
+                        return false;
+                    }
+                    if (canvas->saveProject(destination, modules, collectSubGraphs()))
+                    {
+                        *currentProject = destination;
 						savedModuleRecords_ = modules;
 						patchbaySettings().setValue(QStringLiteral("lastProjectPath"), *currentProject);
 						canvas->markProjectSaved();
@@ -3727,6 +4196,23 @@ public:
 						PatchbayDialogs::message(window_,QMessageBox::Warning,"error.saveTitle","Save failed","error.save","Unable to save the patchbay project.");
 					return false;
 				};
+        auto migrationReady = [canvas, currentProject, owner = window_,
+                                       saveProject](const QString &path) {
+                    if (canvas->migrationSource().isEmpty())
+                    {
+                        *currentProject = path;
+                        return;
+                    }
+                    currentProject->clear();
+                    canvas->markProjectDirty();
+                    QTimer::singleShot(0, canvas,
+                                       [canvas, generation = canvas->rackGeneration(), owner, saveProject] {
+                                           if (owner && canvas->rackGeneration() == generation &&
+                                               showRackMigration(owner, canvas->migrationReport()) &&
+                                               canvas->rackGeneration() == generation)
+                                               saveProject(true, true);
+                                       });
+                };
 				auto confirmSave = [canvas, saveProject, syncModuleProjectState, syncSubGraphProjectState, window = window_.data()] {
 					syncModuleProjectState();
 					syncSubGraphProjectState();
@@ -3744,6 +4230,18 @@ public:
 				auto* saveAction = patchAction(fileMenu,"action.saveProject","Save project");
 				saveAction->setShortcut(QKeySequence::Save);
 				auto* saveAsAction = patchAction(fileMenu,"action.saveProjectAs","Save project as...");
+        auto *migrationAction =
+                    patchAction(fileMenu, "rack.migrate.list", "Conversion details", window_,
+                                [this, canvas, saveProject] {
+                                    if (!canvas->migrationReport().isEmpty() &&
+                                        showRackMigration(window_, canvas->migrationReport()))
+                                        saveProject(true, true);
+                                });
+                const auto enableMigration = [canvas, migrationAction] {
+                    migrationAction->setVisible(!canvas->migrationReport().isEmpty());
+                };
+                enableMigration();
+                QObject::connect(fileMenu, &QMenu::aboutToShow, canvas, enableMigration);
 				QObject::connect(newProject, &QAction::triggered, window_, [canvas, currentProject, confirmSave, clearSubGraphs, refreshJackGraph, refreshNodeLibrary, refreshTrayNodeGuiEntries, selectedModuleNode, this] {
 					if (!confirmSave())
 						return;
@@ -3787,7 +4285,10 @@ public:
 				if (question.exec() == QMessageBox::Yes)
 					(*projectMixerAction)->setChecked(true);
 			};
-				QObject::connect(openProject, &QAction::triggered, window_, [canvas, currentProject, confirmSave, restoreModuleRecords, loadedModuleRecords, restoreSubGraphs, refreshJackGraph, offerProjectMixer, this] {
+				QObject::connect(
+                openProject, &QAction::triggered, window_,
+                [migrationReady, canvas, currentProject, confirmSave, restoreModuleRecords,
+                 loadedModuleRecords, restoreSubGraphs, refreshJackGraph, offerProjectMixer, this] {
 					const auto path = PatchbayDialogs::projectFile(window_,false,*currentProject);
 					if (path.isEmpty() || !confirmSave())
 						return;
@@ -3795,7 +4296,7 @@ public:
 					std::vector<PatchbaySubGraphProject> subGraphs;
 					if (canvas->loadProject(path, modules, subGraphs) && restoreSubGraphs(subGraphs)) {
 						offerProjectMixer(modules);
-						*currentProject = path;
+                migrationReady(path);
 						patchbaySettings().setValue(QStringLiteral("lastProjectPath"), path);
 						WinJACKNexus::ControlDeck::Service::instance().beginRestore();
                         restoreModuleRecords(modules);
@@ -3804,7 +4305,13 @@ public:
 						restoreMeterbridgeProjectState(canvas->meterbridgeProjectState());
 						savedModuleRecords_ = loadedModuleRecords();
 						refreshJackGraph();
-					} else {
+            }
+                    else if (!canvas->migrationError().isEmpty())
+                    {
+                        showRackMigration(window_, {}, canvas->migrationError());
+                    }
+                    else
+                    {
 						PatchbayDialogs::message(window_,QMessageBox::Warning,"error.openTitle","Open failed","error.open","Unable to read the patchbay project.");
 					}
 				});
@@ -3850,20 +4357,24 @@ public:
 				if (action != closeAction) quickFileMenu->addAction(action);
 			}
 			WinJACKNexus::UI::TrayController::setQuickAccessFileMenu(quickFileMenu);
-			patchAction(editMenu,"action.fitCanvas","Fit canvas", canvas, &PatchbayCanvas::zoomFit);
-			patchAction(editMenu,"action.resetZoom","Reset zoom", canvas, &PatchbayCanvas::zoomReset);
+        QObject::connect(quickFileMenu, &QMenu::aboutToShow, canvas, enableMigration);
+            patchAction(editMenu, "action.fitCanvas", "Fit canvas", canvas,
+                        graphAction(&PatchbayCanvas::zoomFit));
+            patchAction(editMenu, "action.resetZoom", "Reset zoom", canvas,
+                        graphAction(&PatchbayCanvas::zoomReset));
 			auto* viewMenu = patchMenu(window_->menuBar(),"menu.view","View");
 			viewMenu->addAction(nodeDock->toggleViewAction());
 			viewMenu->addAction(inspectorDock->toggleViewAction());
 			auto* graphMenu = patchMenu(window_->menuBar(),"menu.graph","Graph");
-			auto restoreLastProject = [this, canvas, currentProject, restoreSubGraphs, restoreModuleRecords, loadedModuleRecords, offerProjectMixer] {
+			auto restoreLastProject = [this, canvas, migrationReady, restoreSubGraphs, restoreModuleRecords,
+                                       loadedModuleRecords, offerProjectMixer] {
 				const auto lastProject = patchbaySettings().value(QStringLiteral("lastProjectPath")).toString();
 				std::vector<PatchbayProjectModule> modules;
 				std::vector<PatchbaySubGraphProject> subGraphs;
 				if (!lastProject.isEmpty() && QFile::exists(lastProject) && canvas->loadProject(lastProject, modules, subGraphs)
 					&& restoreSubGraphs(subGraphs)) {
 					offerProjectMixer(modules);
-					*currentProject = lastProject;
+                migrationReady(lastProject);
 					WinJACKNexus::ControlDeck::Service::instance().beginRestore();
                     restoreModuleRecords(modules);
                     if (!WinJACKNexus::ControlDeck::Service::instance().restore(canvas->controlDeckProjectState()))
@@ -3871,7 +4382,14 @@ public:
 					restoreMeterbridgeProjectState(canvas->meterbridgeProjectState());
 					savedModuleRecords_ = loadedModuleRecords();
 					canvas->restoreJackConnections(jackObserver_);
-				}
+            }
+                else if (!canvas->migrationError().isEmpty())
+                {
+                    QTimer::singleShot(0, canvas, [this, canvas] {
+                        if (!canvas->migrationError().isEmpty())
+                            showRackMigration(window_, {}, canvas->migrationError());
+                    });
+                }
 			};
 			auto attachJackObserver = [this, refreshJackGraph, restoreLastProject] {
 				if (offline_) return false;
@@ -3981,6 +4499,7 @@ public:
 			});
             if (!editorGraphRecords_.empty())
             {
+                canvas->rackLayout() = editorRackLayout_;
                 for (const auto &record : editorGraphRecords_)
                     restoredSubGraphs->emplace(record.context.id, record);
                 const auto main = restoredSubGraphs->find("main");
@@ -4040,6 +4559,7 @@ public:
 	}
 
 private:
+    friend struct RackViewChecks;
 	bool offline_=false;
 	static int markJackGraphChanged(void* context) noexcept
 	{
@@ -4096,6 +4616,7 @@ private:
     std::vector<PatchbayProjectModule> savedModuleRecords_;
     std::vector<PatchbayProjectModule> unloadedModuleRecords_;
     std::vector<PatchbaySubGraphProject> editorGraphRecords_;
+    Rack::Layout editorRackLayout_;
     std::function<void()> saveEditorGraphs_;
     ModuleNodeInfo copiedModuleNode_;
 };
@@ -4134,7 +4655,110 @@ const char *wjn_get_node_theme_namespace_json(void)
 			"type":"color",
 			"default":"var(--wjn-theme-patchbay-node-card-background)",
 			"description":"Host-drawn card background for the Patchbay node type"
-		}]
+        },
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-bg","type":"color","default":"var(--wjn-theme-global-surface-window)","description":"Rack bg"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-rail","type":"color","default":"var(--wjn-theme-global-surface-raised)","description":"Rack rail"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-slot","type":"color","default":"var(--wjn-theme-global-control-knob-background-base)","description":"Rack slot"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-screw","type":"color","default":"var(--wjn-theme-patchbay-node-card-border)","description":"Rack screw"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-blank","type":"color","default":"var(--wjn-theme-patchbay-overview-surface)","description":"Rack blank"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-front","type":"color","default":"var(--wjn-theme-global-surface-panel)","description":"Rack front"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-rear","type":"color","default":"var(--wjn-theme-global-surface-raised)","description":"Rack rear"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-header","type":"color","default":"var(--wjn-theme-patchbay-surface-toolbar)","description":"Rack header"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-edge","type":"color","default":"var(--wjn-theme-patchbay-node-card-border)","description":"Rack edge"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-border","type":"color","default":"var(--wjn-theme-global-border-normal)","description":"Rack border"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-text","type":"color","default":"var(--wjn-theme-global-text-primary)","description":"Rack text"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-muted","type":"color","default":"var(--wjn-theme-global-text-muted)","description":"Rack muted"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-accent","type":"color","default":"var(--wjn-theme-global-accent-primary)","description":"Rack accent"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-amber","type":"color","default":"var(--wjn-theme-global-accent-secondary)","description":"Rack amber"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-danger","type":"color","default":"var(--wjn-theme-global-state-danger)","description":"Rack danger"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-success","type":"color","default":"var(--wjn-theme-global-state-success)","description":"Rack success"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-in","type":"color","default":"var(--wjn-theme-patchbay-node-port-audio-input-color)","description":"Rack in"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-out","type":"color","default":"var(--wjn-theme-patchbay-node-port-audio-output-color)","description":"Rack out"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-plug","type":"color","default":"var(--wjn-theme-global-meter-level-label)","description":"Rack plug"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-boundary","type":"color","default":"var(--wjn-theme-patchbay-node-card-selected-border)","description":"Rack boundary"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-audio","type":"color","default":"var(--wjn-theme-patchbay-node-wire-audio-color)","description":"Rack cable audio"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-midi","type":"color","default":"var(--wjn-theme-patchbay-node-wire-midi-color)","description":"Rack cable midi"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-control","type":"color","default":"var(--wjn-theme-global-accent-secondary)","description":"Rack cable control"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-shadow","type":"color","default":"var(--wjn-theme-global-control-knob-background-base)","description":"Rack cable shadow"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-focus","type":"color","default":"var(--wjn-theme-patchbay-node-wire-audio-selected)","description":"Rack cable focus"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-muted","type":"color","default":"var(--wjn-theme-patchbay-node-wire-audio-invalid)","description":"Rack cable muted"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-highlight","type":"color","default":"var(--wjn-theme-global-meter-level-peak)","description":"Rack cable highlight"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-socket-wall","type":"color","default":"var(--wjn-theme-global-control-knob-background-base)","description":"Rack socket wall"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-socket-rim","type":"color","default":"var(--wjn-theme-patchbay-node-card-border)","description":"Rack socket rim"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-plug-shell","type":"color","default":"var(--wjn-theme-patchbay-node-card-background)","description":"Rack plug shell"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-plug-metal","type":"color","default":"var(--wjn-theme-global-meter-level-label)","description":"Rack plug metal"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-plug-metal-light","type":"color","default":"var(--wjn-theme-global-meter-level-peak)","description":"Rack plug metal light"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-plug-boot","type":"color","default":"var(--wjn-theme-global-surface-window)","description":"Rack plug boot"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-plug-rib","type":"color","default":"var(--wjn-theme-global-border-normal)","description":"Rack plug rib"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-plug-shadow","type":"color","default":"var(--wjn-theme-patchbay-overview-surface)","description":"Rack plug shadow"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-plug-highlight","type":"color","default":"var(--wjn-theme-global-text-primary)","description":"Rack plug highlight"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-plug-insulator","type":"color","default":"var(--wjn-theme-global-surface-window)","description":"Rack plug insulator"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-preview","type":"color","default":"var(--wjn-theme-global-accent-primary)","description":"Rack cable preview"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-hover","type":"color","default":"var(--wjn-theme-patchbay-node-wire-audio-hover)","description":"Rack cable hover"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-edge","type":"color","default":"var(--wjn-theme-global-surface-window)","description":"Rack cable edge"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-invalid","type":"color","default":"var(--wjn-theme-global-state-danger)","description":"Rack cable invalid"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-midi-focus","type":"color","default":"var(--wjn-theme-patchbay-node-wire-midi-selected)","description":"Rack cable midi focus"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-midi-hover","type":"color","default":"var(--wjn-theme-patchbay-node-wire-midi-hover)","description":"Rack cable midi hover"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-midi-muted","type":"color","default":"var(--wjn-theme-patchbay-node-wire-midi-invalid)","description":"Rack cable midi muted"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-power-plate","type":"color","default":"var(--wjn-theme-global-surface-panel)","description":"Rack DC rating plate"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-power-ink","type":"color","default":"var(--wjn-theme-global-text-primary)","description":"Rack Estimated current and power"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-power-label","type":"color","default":"var(--wjn-theme-global-text-muted)","description":"Rack Estimated load legend"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-power-plate-edge","type":"color","default":"var(--wjn-theme-patchbay-node-card-border)","description":"Rack Power plate rim"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-dc-socket","type":"color","default":"var(--wjn-theme-global-control-knob-background-base)","description":"Rack DC inlet recess"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-dc-socket-rim","type":"color","default":"var(--wjn-theme-patchbay-node-card-border)","description":"Rack DC inlet rim"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-dc-housing","type":"color","default":"var(--wjn-theme-patchbay-node-card-background)","description":"Rack Right angle DC plug"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-dc-grip","type":"color","default":"var(--wjn-theme-global-border-normal)","description":"Rack DC strain relief ribs"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-dc-collar","type":"color","default":"var(--wjn-theme-global-meter-level-label)","description":"Rack DC barrel collar"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-dc-cable","type":"color","default":"var(--wjn-theme-global-surface-window)","description":"Rack DC cable jacket"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-dc-shadow","type":"color","default":"var(--wjn-theme-patchbay-overview-surface)","description":"Rack DC plug and cable shadow"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-dc-highlight","type":"color","default":"var(--wjn-theme-global-meter-level-peak)","description":"Rack DC connector highlight"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-pilot-rim","type":"color","default":"var(--wjn-theme-patchbay-node-card-border)","description":"Rack Power indicator rim"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-pilot-lit","type":"color","default":"var(--wjn-theme-global-state-success)","description":"Rack Power light on"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-pilot-dark","type":"color","default":"var(--wjn-theme-global-control-knob-background-base)","description":"Rack Power light off"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-pilot-glint","type":"color","default":"var(--wjn-theme-global-meter-level-peak)","description":"Rack Power light reflection"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-rocker-rim","type":"color","default":"var(--wjn-theme-global-control-knob-background-base)","description":"Rack Rocker bezel"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-rocker-on","type":"color","default":"var(--wjn-theme-patchbay-node-wire-midi-color)","description":"Rack Rocker on"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-rocker-off","type":"color","default":"var(--wjn-theme-patchbay-node-card-border)","description":"Rack Rocker off"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-rocker-shadow","type":"color","default":"var(--wjn-theme-patchbay-overview-surface)","description":"Rack Rocker recess"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-rocker-edge","type":"color","default":"var(--wjn-theme-global-meter-level-label)","description":"Rack Rocker bevel"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-rocker-text","type":"color","default":"var(--wjn-theme-global-meter-level-peak)","description":"Rack Rocker I and O"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-rocker-focus","type":"color","default":"var(--wjn-theme-global-accent-primary)","description":"Rack Rocker focus and hover"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-lcd-frame","type":"color","default":"var(--wjn-theme-global-control-knob-background-base)","description":"Rack LCD frame"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-lcd-rim","type":"color","default":"var(--wjn-theme-patchbay-node-card-border)","description":"Rack LCD rim"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-lcd-surface","type":"color","default":"var(--wjn-theme-patchbay-overview-surface)","description":"Rack LCD surface"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-lcd-track","type":"color","default":"var(--wjn-theme-global-surface-raised)","description":"Rack LCD track"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-lcd-text","type":"color","default":"var(--wjn-theme-global-text-primary)","description":"Rack LCD text"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-lcd-label","type":"color","default":"var(--wjn-theme-global-meter-level-label)","description":"Rack LCD label"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-lcd-reference","type":"color","default":"var(--wjn-theme-global-accent-primary)","description":"Rack LCD reference"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-lcd-ceiling","type":"color","default":"var(--wjn-theme-global-accent-secondary)","description":"Rack LCD ceiling"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-vent-recess","type":"color","default":"var(--wjn-theme-global-control-knob-background-base)","description":"Rack vent recess"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-vent-edge","type":"color","default":"var(--wjn-theme-patchbay-node-card-border)","description":"Rack vent lower edge"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-fan-blade","type":"color","default":"var(--wjn-theme-global-border-normal)","description":"Rack fan blades"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-fan-rim","type":"color","default":"var(--wjn-theme-global-surface-window)","description":"Rack fan housing"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-fan-guard","type":"color","default":"var(--wjn-theme-global-text-muted)","description":"Rack fan guard"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-fan-hub","type":"color","default":"var(--wjn-theme-global-surface-panel)","description":"Rack fan hub"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-plug-radius","type":"position","default":"8px","description":"Rack plug radius"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-socket-radius","type":"position","default":"10px","description":"Rack socket radius"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-boot-length","type":"position","default":"17px","description":"Rack boot length"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-shadow-width","type":"position","default":"3px","description":"Rack cable shadow width"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-highlight-width","type":"position","default":"0.95px","description":"Rack cable highlight width"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-shadow-offset","type":"position","default":"2px","description":"Rack cable shadow offset"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-plug-metal-width","type":"position","default":"1.4px","description":"Rack plug metal width"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-boot-rib-width","type":"position","default":"1px","description":"Rack boot rib width"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-shadow-opacity","type":"opacity","default":"0.6","description":"Rack cable shadow opacity"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-highlight-opacity","type":"opacity","default":"0.46","description":"Rack cable highlight opacity"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-unselected-opacity","type":"opacity","default":"0.32","description":"Rack cable unselected opacity"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-plug-highlight-opacity","type":"opacity","default":"0.72","description":"Rack plug highlight opacity"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-plug-shadow-opacity","type":"opacity","default":"0.66","description":"Rack plug shadow opacity"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-gap","type":"position","default":"16px","description":"Rack gap"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-rail-width","type":"position","default":"28px","description":"Rack rail width"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-radius","type":"position","default":"3px","description":"Rack radius"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-cable-width","type":"position","default":"3.5px","description":"Rack cable width"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-hit-width","type":"position","default":"16px","description":"Rack hit width"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-title-size","type":"position","default":"16px","description":"Rack title size"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-label-size","type":"position","default":"12px","description":"Rack label size"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-readout-size","type":"position","default":"11px","description":"Rack readout size"}
+        ]
 	})json";
     return descriptor;
 }

@@ -104,7 +104,7 @@ MeterSettingsWidget::MeterSettingsWidget(MeterViewDataProvider &provider,
                       "CSV log root directory");
     bindLocalizedText(
         logRootDirectoryEdit_, "toolTip", "meterbridge", "settings.logHelp",
-        "Root directory for live CSV logs. Choose the PNG export location separately. Leave empty to disable CSV output.");
+        "Leave empty to use lufs_log beside the application. Choose the PNG export location separately.");
     globalLayout->addRow(settingsLabel("settings.csvDirectory", "CSV directory", globalGroup),
                          logRootDirectoryEdit_);
     rootLayout->addWidget(globalGroup);

@@ -62,6 +62,23 @@ SEL 空间声像图和 FX 链箭头在图表 Token 保持内置默认值时，�
 
 导入前先按 [`Theme-v1-Contract.md`](../../Docs/Theme-v1-Contract.md) 校验元数据、CSS、图片/字体大小、扩展名与资源路径。诊断在主题管理页展示；无效值会回退并给出行号，结构错误不会替换正在使用的主题。主页只在用户点击按钮时打开。`tests/preview/<阶段>/` 保存实际 Windows 弹窗截图；改过 token 的截图以 `-modified` 结尾。截图可供人工审阅，自动像素变化通过不等于人工观感已验收。
 
+## 机架视图
+
+接线盘模块在运行时注册 `--wjn-theme-module-winjacknexus-patchbay-`。在 `node/module-winjacknexus-patchbay.css` 中编辑 102 个 `rack-*` 变量。前后面板、导轨、螺钉、插孔、弯头各部件、线身与阴影高光、散热网、风扇与防护罩、分析设备彩色 LCD、直流插座、弯头与渐隐供电线、铭牌、船型开关和电源指示灯默认继承接线盘和全局配色。尺寸按逻辑像素填写。选中连线后，`rack-cable-unselected-opacity` 同时调节其余线身和插头的不透明度，默认值为 `0.32`。
+
+旧主题可沿用模块默认值。需要单独调整时，加入上述 CSS，并将完整模块前缀追加到 `meta.json` 的 `namespaces` 数组。背景继续使用接线盘的背景与叠层设置。
+
+## 公共控件的可选拟物效果
+
+`host/controls.css` 包含 27 个 `--wjn-theme-controls-` 变量，由 UI 库注册。默认主题及本模板均声明该命名空间。已有主题可将这个文件加入 `host/`，同时在 `meta.json` 的 `namespaces` 中增加 `"--wjn-theme-controls-"`。未增加时使用同一套注册默认值，旋钮和灯槽会沿用该主题的全局色。基础注册表保持不变。
+
+- `edge-*`、`relief-depth`、`surface-*`、`well` 和 `brushed-metal` 控制亮边、阴影、凹槽和金属表面。
+- `dial-*`、`fader-*`、`toggle-handle` 和 `indicator-*` 控制旋钮刻纹、指针、推子刻槽、开关和指示灯。
+- `display-reflection` 与 `label-shadow` 调节显示屏和文字。现有图表仍使用各自的数据色。
+- `led-length` 与 `led-gap` 以逻辑像素指定发光段和间隔，默认分别为 `3px`、`1px`。`led-trough`、`led-highlight`、`led-shadow` 和 `led-inactive-opacity` 调节灯槽和明暗。电平分区的阈值、激活色和未激活色继续由原电平表提供。
+
+机架默认使用拟物效果，可在全局设置的机架分组切换。其他窗口由控件调用方选择，主题包不会强制改变窗口风格。
+
 ## MIDI Tools 节点模板
 
 三个新增节点分别使用 `node/module-midi-tools-sf2-loader.css`、`node/module-midi-tools-midi-spilit.css`、`node/module-midi-tools-midi-matrix.css`。各文件只设置对应节点的命名空间，默认通过 `var(--wjn-theme-global-...)` 继承公共主题；修改节点 CSS 不会改变其他模块。字体继续使用全局系统字体。

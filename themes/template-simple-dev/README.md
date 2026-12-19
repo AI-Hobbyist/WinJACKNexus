@@ -8,6 +8,17 @@
 
 把此目录放在主程序同级 `themes/` 下可作为 Dev 主题加载。修改后使用“刷新当前 Dev 主题”；也可在本目录运行 `python build_theme.py`，在上一级 `themes/` 生成 `.wjnskin` 包。主题视觉效果由人工验收。
 
+## 公共控件的可选拟物效果
+
+`host/controls.css` 包含 27 个 `--wjn-theme-controls-` 变量，由 UI 库注册。默认主题及本模板均声明该命名空间。已有主题可将这个文件加入 `host/`，同时在 `meta.json` 的 `namespaces` 中增加 `"--wjn-theme-controls-"`。未增加时使用同一套注册默认值，旋钮和灯槽会沿用该主题的全局色。基础注册表保持不变。
+
+- `edge-*`、`relief-depth`、`surface-*`、`well` 和 `brushed-metal` 控制亮边、阴影、凹槽和金属表面。
+- `dial-*`、`fader-*`、`toggle-handle` 和 `indicator-*` 控制旋钮刻纹、指针、推子刻槽、开关和指示灯。
+- `display-reflection` 与 `label-shadow` 调节显示屏和文字。现有图表仍使用各自的数据色。
+- `led-length` 与 `led-gap` 以逻辑像素指定发光段和间隔，默认分别为 `3px`、`1px`。`led-trough`、`led-highlight`、`led-shadow` 和 `led-inactive-opacity` 调节灯槽和明暗。电平分区的阈值、激活色和未激活色继续由原电平表提供。
+
+机架默认使用拟物效果，可在全局设置的机架分组切换。其他窗口由控件调用方选择，主题包不会强制改变窗口风格。
+
 ## MIDI Tools 节点模板
 
 三个新增节点分别使用 `node/module-midi-tools-sf2-loader.css`、`node/module-midi-tools-midi-spilit.css`、`node/module-midi-tools-midi-matrix.css`。各文件只设置对应节点的命名空间，默认通过 `var(--wjn-theme-global-...)` 继承公共主题；修改节点 CSS 不会改变其他模块。字体继续使用全局系统字体。

@@ -29,6 +29,34 @@ class WINJACK_UI_API ApplicationSettings final : public QObject {
 public:
     static ApplicationSettings& instance();
 
+    enum class RackAppearance
+    {
+        hardware,
+        digital
+    };
+    Q_ENUM(RackAppearance)
+    enum class RackFanMode
+    {
+        stationary,
+        constant,
+        signal
+    };
+    Q_ENUM(RackFanMode)
+    static constexpr double minFanWindowSeconds = 0.1;
+    static constexpr double maxFanWindowSeconds = 30.0;
+    RackAppearance rackAppearance() const noexcept;
+    void setRackAppearance(RackAppearance appearance);
+    RackFanMode rackFanMode() const noexcept;
+    void setRackFanMode(RackFanMode mode);
+    int rackFanSpeedPercent() const noexcept;
+    void setRackFanSpeedPercent(int percent);
+    double rackFanWindowSeconds() const noexcept;
+    void setRackFanWindowSeconds(double seconds);
+    bool rackSoundsEnabled() const noexcept;
+    void setRackSoundsEnabled(bool enabled);
+    QString rackSoundDevice() const;
+    void setRackSoundDevice(const QString &endpoint);
+
     int frameRate() const noexcept;
     void setFrameRate(int framesPerSecond);
     int peakValueRefreshMilliseconds() const noexcept;
@@ -39,6 +67,12 @@ public:
     bool setProcessPriorityClass(quint32 priorityClass, QString* error = nullptr);
 
 Q_SIGNALS:
+    void rackAppearanceChanged(RackAppearance appearance);
+  void rackFanModeChanged(RackFanMode mode);
+  void rackFanSpeedPercentChanged(int percent);
+  void rackFanWindowSecondsChanged(double seconds);
+  void rackSoundsEnabledChanged(bool enabled);
+  void rackSoundDeviceChanged(const QString &endpoint);
     void frameRateChanged(int framesPerSecond);
     void peakValueRefreshMillisecondsChanged(int milliseconds);
     void peakHoldSecondsChanged(double seconds);
@@ -47,10 +81,16 @@ Q_SIGNALS:
 private:
     ApplicationSettings();
 
+    RackFanMode rackFanMode_ = RackFanMode::signal;
+    int rackFanSpeedPercent_ = 50;
+    double rackFanWindowSeconds_ = 2.0;
+    bool rackSoundsEnabled_ = false;
+    QString rackSoundDevice_;
     int frameRate_ = 60;
     int peakValueRefreshMilliseconds_ = 50;
     double peakHoldSeconds_ = 1.0;
     quint32 processPriorityClass_ = 0x8000; // ABOVE_NORMAL_PRIORITY_CLASS
+    RackAppearance rackAppearance_ = RackAppearance::hardware;
 };
 
 // Keep continuously refreshed views in step with the application FPS setting.

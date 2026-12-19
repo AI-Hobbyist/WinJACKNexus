@@ -4,6 +4,9 @@
 add_library(
     mod_patchbay SHARED
     src/Library.cpp src/PatchbayCanvas.cpp include/mod_patchbay/Export.hpp
+    src/RackSession.cpp include/mod_patchbay/RackSession.hpp include/mod_patchbay/RackLayout.hpp
+    src/RackMigration.cpp include/mod_patchbay/RackMigration.hpp
+    src/RackWindow.cpp include/mod_patchbay/RackWindow.hpp include/mod_patchbay/RackGeometry.hpp
     include/mod_patchbay/PatchbayCanvas.hpp include/mod_patchbay/LocalizedDialogs.hpp
     resources/patchbay.qrc)
 
