@@ -89,6 +89,11 @@ struct GraphRail
     bool left{};
     QRect rect;
     std::vector<Endpoint> ports;
+    int rowHeight{};
+    QPoint center(int row) const
+    {
+        return {rect.center().x(), rect.top() + row * rowHeight + 35};
+    }
 };
 
 struct Bank
@@ -466,6 +471,8 @@ struct RackWindow::Impl
     void submit(const Wire &wire, bool connect);
     void history(bool redo);
     bool emptySpace(QPoint pos) const;
+    std::optional<Endpoint> freeRailPort(QPoint pos) const;
+    void addGraphTargets(QMenu &menu, const Endpoint &key);
     std::optional<Endpoint> atSocket(QPoint pos, bool includeCaption = false) const;
     std::optional<WireId> atWire(QPoint pos) const;
     std::optional<Wire> pair(const Endpoint &a, const Endpoint &b) const;

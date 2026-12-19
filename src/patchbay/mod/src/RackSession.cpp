@@ -426,6 +426,10 @@ bool Session::canConnect(const Endpoint &source, const Endpoint &target) const
     auto *graph = canvas(source.context);
     const auto *from = socket(source);
     const auto *to = socket(target);
+    // Main-graph devices outside the rack have no rack Socket. The canvas
+    // validates both live ports, direction, signal type and occupancy.
+    if (source.context == "main" && (from == nullptr) != (to == nullptr))
+        return graph && graph->canConnectPorts(source.port, target.port);
     return graph && from && from->online && to && to->online && from->output && !to->output &&
            graph->canConnectPorts(source.port, target.port);
 }

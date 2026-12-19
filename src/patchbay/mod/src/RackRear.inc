@@ -302,19 +302,21 @@ void RackWindow::Impl::paintGraphRails(QPainter &p)
         box(p, title, style.header, style.edge);
         label(p, title, rail.left ? "→ IN" : "OUT →", style.boundary, Face::readout, Qt::AlignCenter, true);
         box(p, rail.rect, style.rear, style.edge);
-        for (const auto &key : rail.ports)
+        for (int row = 0; row < int(rail.ports.size()); ++row)
         {
+            const auto &key = rail.ports[row];
             const auto found = jacks.find(key);
             if (found == jacks.end())
                 continue;
-            const auto &jack = found->second;
             const auto *wire = session->connection(key);
-            const auto *local = session->socket(rail.left ? wire->target : wire->source);
-            const auto color = jack.muted ? style.muted
+            const auto *local = session->socket(key);
+            const auto color = wire && !wire->alive ? style.muted
                                : local && local->kind == Core::PortKind::midi ? style.cableMidi
                                : rail.left ? style.in : style.out;
-            label(p, jack.captionRect(), QString::number(jack.index + 1), color, Face::readout, Qt::AlignCenter);
-            paintSocket(p, jack.center, color);
+            const auto center = rail.center(row);
+            const QRect caption(rail.rect.left(), center.y() - 34, rail.rect.width(), 18);
+            label(p, caption, QString::number(found->second.index + 1), color, Face::readout, Qt::AlignCenter);
+            paintSocket(p, center, color);
         }
     }
 }

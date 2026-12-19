@@ -324,25 +324,18 @@ void RackWindow::Impl::layout()
         const auto addRails = [&](bool left, int column) {
             if (!rear)
                 return;
-            std::vector<Endpoint> peers;
+            std::vector<Endpoint> ports;
             for (const auto &socket : cabinet.boundary.sockets)
-            {
-                if (socket.key.context != "main" || socket.output == left)
-                    continue;
-                const auto *wire = session->connection(socket.key);
-                if (!wire)
-                    continue;
-                const auto &peer = left ? wire->source : wire->target;
-                if (!session->socket(peer))
-                    peers.push_back(peer);
-            }
-            const int count = (int(peers.size()) + rowsPerRail - 1) / rowsPerRail;
+                if (socket.key.context == "main" && socket.output != left)
+                    ports.push_back(socket.key);
+            const int count = (int(ports.size()) + rowsPerRail - 1) / rowsPerRail;
             for (int i = 0; i < count; ++i)
             {
                 const int pos = extent + (left ? count - i - 1 : i) * railWidth;
                 const int first = i * rowsPerRail;
-                const int end = std::min(first + rowsPerRail, int(peers.size()));
-                graphRails.push_back({column, pos, left, {}, {peers.begin() + first, peers.begin() + end}});
+                const int end = std::min(first + rowsPerRail, int(ports.size()));
+                graphRails.push_back({column, pos, left, {}, {ports.begin() + first, ports.begin() + end},
+                                      rowHeight});
             }
             extent += count * railWidth;
         };
@@ -415,12 +408,15 @@ void RackWindow::Impl::layout()
             const auto &cabinet = cabinets[columns[rail.column].group];
             for (int row = 0; row < int(rail.ports.size()); ++row)
             {
-                const auto &peer = rail.ports[row];
-                const auto *wire = session->connection(peer);
-                const auto local = jacks.find(rail.left ? wire->target : wire->source);
-                if (local == jacks.end())
+                const auto &key = rail.ports[row];
+                const auto *wire = session->connection(key);
+                if (!wire)
                     continue;
-                const QPoint center(rail.rect.center().x(), y + row * rowHeight + 35);
+                const auto &peer = rail.left ? wire->source : wire->target;
+                const auto local = jacks.find(key);
+                if (local == jacks.end() || session->socket(peer))
+                    continue;
+                const QPoint center = rail.center(row);
                 const int radius = qCeil(style.socketRadius);
                 const bool visible = viewport().contains(QRect(center - QPoint(radius, radius),
                                                                QSize(2 * radius + 1, 2 * radius + 1)));

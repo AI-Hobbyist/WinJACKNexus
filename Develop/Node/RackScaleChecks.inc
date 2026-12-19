@@ -29,9 +29,11 @@
             peer.ordinal = std::uint32_t(side.size());
             side.push_back(endpoint(main, peer.id));
             const auto &ext = io.externalPortId.empty() ? io.portId : io.externalPortId;
-            snapshot.connections.push_back({send ? peer.id : ext, send ? ext : peer.id, true});
+            if (side.size() == 1 || side.size() == (send ? 13 : 10))
+                snapshot.connections.push_back({send ? peer.id : ext, send ? ext : peer.id, true});
         }
         main->setSnapshot(snapshot);
+        main->setConnectionConnectHandler({});
         main->setConnectionDisconnectHandler({});
         showRack(root->sceneContext().id, 1720, 930);
         rack->setRear(true);
@@ -55,6 +57,7 @@
                "extra columns grow outward");
         capture(rack, "graph-rails-short");
         const auto start = center(left.front());
+        const auto other = center(left.back());
         const auto drop = QPoint(start.x() + 240, 475);
         mouse(QEvent::MouseButtonPress, start);
         mouse(QEvent::MouseMove, drop);
@@ -62,6 +65,48 @@
         settle();
         expect(!session->connection(left.front()) && session->connection(right.front()),
                "dragging a side plug disconnects only its own route");
+        expect(center(left.back()) == other, "disconnect does not move the other jacks");
+        QHelpEvent freeTip(QEvent::ToolTip, start, rack->mapToGlobal(start));
+        QApplication::sendEvent(rack, &freeTip);
+        expect(QToolTip::text() == "Sub Graph Audio In 1", "empty jack retains its local name");
+        QToolTip::hideText();
+        settle(350);
+        capture(rack, "graph-rails-empty");
+        QTimer::singleShot(160, rack, [&] {
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            expect(menu && menu->isVisible(), "right click on empty jack opens a menu");
+            auto *targets = menu->actions().last()->menu();
+            expect(targets && targets->actions().size() == 1, "one compatible main device");
+            auto *device = targets->actions().front()->menu();
+            expect(device && device->title() == "Studio", "grouped by device");
+            QAction *send{};
+            for (auto *action : device->actions())
+            {
+                const auto name = action->text();
+                expect(name.startsWith("Send ") && name != "Send 3" && name != "Send 13",
+                       "skip wrong direction, MIDI and occupied outputs");
+                if (name == "Send 2")
+                    send = action;
+            }
+            expect(send, "free audio output available");
+            targets->popup(menu->mapToGlobal(menu->actionGeometry(menu->actions().last()).topRight()));
+            settle(90);
+            device->popup(targets->mapToGlobal(targets->actionGeometry(targets->actions().front()).topRight()));
+            settle(120);
+            capture(device, "graph-rails-targets");
+            QTest::mouseClick(device, Qt::LeftButton, {}, device->actionGeometry(send).center());
+            // The test opened the two submenus independently with popup().
+            targets->close();
+            menu->close();
+        });
+        QContextMenuEvent context(QContextMenuEvent::Mouse, start, rack->mapToGlobal(start));
+        QApplication::sendEvent(rack, &context);
+        settle(300);
+        const auto *edge = session->connection(left[1]);
+        expect(edge && edge->target == endpoint(main, boundary(root, "audio_in", 0)) &&
+                   center(left[1]) == start && center(left.back()) == other,
+               "menu reconnects the same slot to the selected main graph port");
+        capture(rack, "graph-rails-reconnected");
     }
 
     void numberedPorts()

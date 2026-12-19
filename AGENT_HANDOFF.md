@@ -1,5 +1,12 @@
 # Agent 交接手册
 
+## 2026-12-19 · 按 EXT 固定孔位与外部接线
+
+- COMPLETED。broadcast-system 基于 423a08c，随本节单独提交推送，最终提交号见 build/WinJACKNexus-Rack-External-Ports-Overlay.manifest.json。原未跟踪资源保留。
+- RackWindow、RackControls、RackRear、RackWiring、RackSession 按顶层 EXT 布局，右键空孔通过「连接到」按主图设备选择空闲兼容端口。更新 RackScaleChecks、机架计划和指南。
+- PASS。Release 见 build/rail-slots-build2.log，已有 C4273 警告保留。Windows 实窗 build/rail-slots-ui2.log 共 90 项，9 次显示，验证断线保位、空孔提示、设备分组、过滤及改接。实窗截图见 build/rack-images-recovery/graph-rails-empty.png 和 graph-rails-reconnected.png。生命周期测试 SKIPPED (Prohibited by user policy)。
+- MANUAL/PENDING。离线主图数据验证，未运行在线 JACK 或覆盖生产目录。退出后替换 mod_patchbay.dll，实际设备接线待用户复核。
+
 ## 2026-12-19 · 顶层机架背板主图端口列
 
 - COMPLETED。broadcast-system 基于 15d427e，本记录随本次修改单独提交推送，交付提交号见 build/WinJACKNexus-Rack-Graph-Rails-Overlay.manifest.json。已有未跟踪资源保留。

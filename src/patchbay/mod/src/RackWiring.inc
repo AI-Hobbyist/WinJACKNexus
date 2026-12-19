@@ -643,6 +643,59 @@ bool RackWindow::Impl::key(QKeyEvent *event)
     return false;
 }
 
+std::optional<Endpoint> RackWindow::Impl::freeRailPort(QPoint pos) const
+{
+    if (!rear)
+        return {};
+    for (const auto &rail : graphRails)
+    {
+        if (!rail.rect.contains(pos))
+            continue;
+        const int row = (pos.y() - rail.rect.top()) / rail.rowHeight;
+        if (row >= int(rail.ports.size()))
+            continue;
+        const auto &key = rail.ports[row];
+        if (!session->connection(key) && QLineF(pos, rail.center(row)).length() <= style.socketRadius + 3)
+            return key;
+    }
+    return {};
+}
+
+void RackWindow::Impl::addGraphTargets(QMenu &menu, const Endpoint &key)
+{
+    const auto *graph = session->canvas("main");
+    const auto *local = session->socket(key);
+    if (!graph || !local)
+        return;
+    const auto &snapshot = graph->snapshot();
+    std::map<Id, QMenu *> groups;
+    for (const auto &port : snapshot.ports)
+    {
+        const Endpoint peer{"main", port.id};
+        if (session->socket(peer) || port.kind != local->kind || !port.alive)
+            continue;
+        const Wire edge = local->output ? Wire{key, peer} : Wire{peer, key};
+        if (!session->canConnect(edge.source, edge.target))
+            continue;
+        auto &group = groups[port.clientId];
+        if (!group)
+        {
+            const auto client = std::find_if(snapshot.clients.begin(), snapshot.clients.end(),
+                                             [&](const auto &item) { return item.id == port.clientId; });
+            if (client == snapshot.clients.end() || !client->alive)
+                continue;
+            const auto &name = client->alias.empty() ? client->name : client->alias;
+            group = menu.addMenu(QString::fromStdString(name).replace("&", "&&"));
+        }
+        const auto &label = port.alias.empty() ? port.name : port.alias;
+        auto *action = group->addAction(QString::fromStdString(label).replace("&", "&&"));
+        QObject::connect(action, &QAction::triggered, q, [this, identity = generation, edge] {
+            if (session && identity == generation)
+                submit(edge, true);
+        });
+    }
+}
+
 bool RackWindow::Impl::context(QContextMenuEvent *event)
 {
     if (!session)
@@ -650,7 +703,9 @@ bool RackWindow::Impl::context(QContextMenuEvent *event)
     synchronize();
     rebuildWires();
     const auto position = event->pos();
-    const auto socket = event->reason() == QContextMenuEvent::Keyboard ? focused : atSocket(position);
+    const bool keyboard = event->reason() == QContextMenuEvent::Keyboard;
+    const auto rail = keyboard ? std::optional<Endpoint>{} : freeRailPort(position);
+    const auto socket = rail ? rail : (keyboard ? focused : atSocket(position));
     const auto cable = socket ? std::optional<WireId>{} : atWire(position);
     if (socket || cable)
     {
@@ -684,15 +739,20 @@ bool RackWindow::Impl::context(QContextMenuEvent *event)
         if (!connected)
         {
             auto *connect = menu.addMenu(rackText("rack.connectTo", "Connect to"));
-            for (const auto &target : socketOrder)
-                if (auto edge = pair(key, target))
-                {
-                    auto *choice = connect->addAction(QString(session->describe(target)).replace("&", "&&"));
-                    QObject::connect(choice, &QAction::triggered, q, [this, identity, wire = *edge] {
-                        if (session && identity == generation)
-                            submit(wire, true);
-                    });
-                }
+            if (rail)
+                addGraphTargets(*connect, key);
+            else
+            {
+                for (const auto &target : socketOrder)
+                    if (auto edge = pair(key, target))
+                    {
+                        auto *choice = connect->addAction(QString(session->describe(target)).replace("&", "&&"));
+                        QObject::connect(choice, &QAction::triggered, q, [this, identity, wire = *edge] {
+                            if (session && identity == generation)
+                                submit(wire, true);
+                        });
+                    }
+            }
             connect->setEnabled(!connect->isEmpty());
         }
         else if (socket)
@@ -783,7 +843,9 @@ bool RackWindow::Impl::tooltip(QHelpEvent *event)
                 text = portName(marker.key);
         if (text.isEmpty())
         {
-            if (auto port = atSocket(event->pos(), true))
+            if (auto rail = freeRailPort(event->pos()))
+                text = portName(*rail);
+            else if (auto port = atSocket(event->pos(), true))
                 text = portName(*port);
             else if (auto wire = atWire(event->pos()))
                 text = session->describe(wire->first) + "\n→ " + session->describe(wire->second);
