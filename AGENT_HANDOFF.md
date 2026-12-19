@@ -1,5 +1,11 @@
 # Agent 交接手册
 
+## 2026-12-19 · 快捷栏仅显示主图 VST
+
+- COMPLETED。broadcast-system 基于 f87b3f6，随本记录单独提交推送，提交号见 build/WinJACKNexus-Quick-VST-Overlay.manifest.json。原未跟踪资源保留。
+- Library.cpp 收集快捷栏条目时排除非 main 的 VST。同步 RackVstChecks.inc 和机架计划。Release PASS，见 build/quick-vst-build.log，保留既有 C4273 警告。Windows 实窗 PASS，build/quick-vst-ui.log 共 72 项，8 次显示。仅子图加载 VST2 和 VST3 时快捷栏显示无相关条目，机架编辑器与参数检查通过。
+- MANUAL/PENDING。离线环境不能加载主图 JACK 实例，主图与子图同时加载时的菜单待在线复核。生产目录未写入，退出后覆盖 mod_patchbay.dll。生命周期测试 SKIPPED (Prohibited by user policy)。
+
 ## 2026-12-19 · 按 EXT 固定孔位与外部接线
 
 - COMPLETED。broadcast-system 基于 423a08c，随本节单独提交推送，最终提交号见 build/WinJACKNexus-Rack-External-Ports-Overlay.manifest.json。原未跟踪资源保留。

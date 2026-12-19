@@ -175,6 +175,24 @@
         tooltip({237, 195}, "Sub Graph MIDI In 1");
         tooltip({477, 234}, "Sub Graph Audio Out 1");
         sampleClock.stop();
+
+        UI::TrayController tray;
+        tray.initializeFallback();
+        settle();
+        QToolButton *button{};
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (widget->objectName() == "quickAccessBar")
+                for (auto *tool : widget->findChildren<QToolButton *>())
+                    if (tool->text() == "VST")
+                        button = tool;
+        expect(button && button->isVisible() && button->menu(), "quick bar VST button");
+        auto *menu = button->menu();
+        menu->popup(button->mapToGlobal(QPoint(0, button->height())));
+        settle(200);
+        expect(menu->isVisible() && menu->actions().size() == 1 && !menu->actions().front()->isEnabled(),
+               "subgraph VST2 and VST3 leave only the empty menu placeholder");
+        capture(menu, "quick-vst-main-only");
+        menu->close();
     }
 
     void vst()

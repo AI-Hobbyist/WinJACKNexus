@@ -2510,6 +2510,9 @@ public:
 				for (const auto& node : loadedModuleNodes_) {
 					if (!node->hasCustomGui())
 						continue;
+					if (node->contextId() != "main" &&
+					    node->category().startsWith(QStringLiteral("VST"), Qt::CaseInsensitive))
+						continue;
 					if (node->isMeterProbe()) {
 						hasMeterProbe = true;
 						continue;
