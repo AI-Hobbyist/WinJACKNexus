@@ -10,12 +10,17 @@ bool RackWindow::reveal(const Endpoint &endpoint)
     const auto jack = found->second;
     d->select(jack.owner.context);
     const int x = d->x(jack.column);
-    if (x < 0 || x + d->width > width())
-        d->horizontal->setValue(jack.column * d->stride());
+    if (jack.graph)
+    {
+        if (!jack.visible)
+            d->horizontal->setValue(d->horizontal->value() + jack.center.x() - width() / 2);
+    }
+    else if (x < 0 || x + d->width > width())
+        d->horizontal->setValue(d->columns[jack.column].offset);
     found = d->jacks.find(key);
     if (found == d->jacks.end())
         return false;
-    if (!found->second.visible)
+    if (!jack.graph && !found->second.visible)
     {
         const auto &column = d->columns.at(jack.column);
         auto *bar = column.vertical;
@@ -412,6 +417,15 @@ bool RackWindow::Impl::press(QMouseEvent *event)
     {
         rebuildWires();
 
+        for (const auto &rail : graphRails)
+        {
+            if (pointer.x() >= rail.rect.left() && pointer.x() <= rail.rect.right() &&
+                pointer.y() >= top() && pointer.y() < rail.rect.top() && session->showGraph)
+            {
+                session->showGraph("main", {});
+                return true;
+            }
+        }
         for (const auto &marker : markers)
         {
             if (!marker.rect.contains(pointer))
@@ -746,7 +760,11 @@ bool RackWindow::Impl::tooltip(QHelpEvent *event)
     const auto portName = [this](const Endpoint &key) -> QString {
         if (const auto *port = session->socket(key))
             return port->portName.isEmpty() ? port->label : port->portName;
-        return {};
+        if (auto *graph = session->canvas(key.context))
+            for (const auto &port : graph->snapshot().ports)
+                if (port.id == key.port)
+                    return QString::fromStdString(port.name);
+        return QString::fromStdString(key.port).section(':', -1);
     };
     QString text;
     if (!rear)

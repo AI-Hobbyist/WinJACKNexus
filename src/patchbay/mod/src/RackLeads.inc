@@ -33,6 +33,8 @@ End RackWindow::Impl::terminal(const Endpoint &key, QPointF location, QPointF ot
             angle = drag->angle;
         else if (const auto found = jacks.find(key); found != jacks.end())
         {
+            if (found->second.graph)
+                result.direction = QPointF(found->second.output ? 1 : -1, 0);
             const auto &owner = found->second.owner;
             if (const auto *device = session->device(owner.context, owner.device))
             {
@@ -81,7 +83,9 @@ void RackWindow::Impl::rebuildWires()
         lead.visible = visibleA || visibleB;
         if (!lead.visible)
             continue;
-        const auto *port = session->socket(visibleA ? wire.source : wire.target);
+        const auto *port = session->socket(wire.source);
+        if (!port)
+            port = session->socket(wire.target);
         lead.midi = port && port->kind == Core::PortKind::midi;
         lead.offline = !wire.alive;
         lead.muted = lead.offline || (from && from->muted) || (to && to->muted);

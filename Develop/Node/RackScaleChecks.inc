@@ -1,4 +1,69 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+    void graphRails()
+    {
+        root = addCabinet(main, QStringLiteral("录音"));
+        for (int i = 2; i < 12; ++i)
+        {
+            expect(root->addInterfaceNode("audio_in", {}), "rack input");
+            if (i < 10)
+                expect(root->addInterfaceNode("audio_out", {}), "rack output");
+        }
+        split = insert(root, "mod_signal_splitter");
+        wire(root, boundary(root, "audio_in", 0), port(root, split, false, 0));
+        wire(root, port(root, split, true, 0), boundary(root, "audio_out", 0));
+        auto snapshot = main->snapshot();
+        auto &client = snapshot.clients.emplace_back();
+        client.name = client.id = "Studio";
+        client.alive = true;
+        std::vector<Endpoint> left, right;
+        for (const auto &io : root->interfaceNodes())
+        {
+            const bool send = io.direction == Patchbay::Core::Direction::output;
+            auto &side = send ? left : right;
+            auto &peer = snapshot.ports.emplace_back();
+            peer.clientId = client.id;
+            peer.name = (send ? "Send " : "Return ") + std::to_string(side.size() + 1);
+            peer.id = client.id + ":" + peer.name;
+            peer.direction = io.direction;
+            peer.kind = io.kind;
+            peer.ordinal = std::uint32_t(side.size());
+            side.push_back(endpoint(main, peer.id));
+            const auto &ext = io.externalPortId.empty() ? io.portId : io.externalPortId;
+            snapshot.connections.push_back({send ? peer.id : ext, send ? ext : peer.id, true});
+        }
+        main->setSnapshot(snapshot);
+        main->setConnectionDisconnectHandler({});
+        showRack(root->sceneContext().id, 1720, 930);
+        rack->setRear(true);
+        settle(550);
+        const auto first = center(left.front());
+        const auto last = center(right.back());
+        expect(first.x() < center(endpoint(main, boundary(root, "audio_in", 0))).x() &&
+                   last.x() > center(endpoint(root, port(root, split, true, 0))).x(),
+               "main graph jacks flank the rack group");
+        expect(center(left.back()).x() == first.x() && center(right.front()).x() == last.x(),
+               "one column per side at full height");
+        capture(rack, "graph-rails");
+        QHelpEvent tip(QEvent::ToolTip, first, rack->mapToGlobal(first));
+        QApplication::sendEvent(rack, &tip);
+        expect(QToolTip::text() == "Send 1", "external peer name only");
+        QToolTip::hideText();
+        rack->resize(rack->width(), 560);
+        settle(450);
+        expect(center(left.back()).x() < center(left.front()).x() &&
+                   center(right.back()).x() > center(right.front()).x(),
+               "extra columns grow outward");
+        capture(rack, "graph-rails-short");
+        const auto start = center(left.front());
+        const auto drop = QPoint(start.x() + 240, 475);
+        mouse(QEvent::MouseButtonPress, start);
+        mouse(QEvent::MouseMove, drop);
+        mouse(QEvent::MouseButtonRelease, drop);
+        settle();
+        expect(!session->connection(left.front()) && session->connection(right.front()),
+               "dragging a side plug disconnects only its own route");
+    }
+
     void numberedPorts()
     {
         root = addCabinet(main, QStringLiteral("7.1"));

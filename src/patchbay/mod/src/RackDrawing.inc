@@ -74,7 +74,10 @@ void RackWindow::Impl::paint(QPainter &p)
         p.restore();
     }
     if (rear)
+    {
+        paintGraphRails(p);
         drawWires(p);
+    }
     if (moving && !insertion.isEmpty())
         p.fillRect(insertion, style.accent);
     if (cabinets.empty())

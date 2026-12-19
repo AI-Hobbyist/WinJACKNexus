@@ -15,10 +15,13 @@ void RackWindow::Impl::setup()
     QObject::connect(horizontal, &QScrollBar::valueChanged, q, [this] {
         if (!layingOut && !columns.empty())
         {
-            const int first = std::clamp(horizontal->value() / stride(), 0, int(columns.size()) - 1);
-            const int last = std::min(int(columns.size()) - 1, (horizontal->value() + q->width() - 1) / stride());
-            if (currentIndex < columns[first].group || currentIndex > columns[last].group)
-                select(cabinets[columns[first].group].context);
+            const auto groupAt = [&](int x) {
+                const auto it = std::upper_bound(groupOffsets.begin(), groupOffsets.end(), x);
+                return std::max(0, int(it - groupOffsets.begin()) - 1);
+            };
+            const int first = groupAt(horizontal->value());
+            if (currentIndex < first || currentIndex > groupAt(horizontal->value() + q->width() - 1))
+                select(cabinets[first].context);
         }
         reflow();
     });
@@ -304,13 +307,46 @@ void RackWindow::Impl::layout()
     const int height = std::max(1, bottom() - y);
     const int pitch = Style::deviceHeight + Style::gutter;
     const int capacity = std::max(1, (height + Style::gutter) / pitch);
-    const auto previous = std::move(groupStarts);
+    const auto previous = std::move(groupOffsets);
+    groupOffsets.clear();
+    graphRails.clear();
+    const int rowHeight = std::max(52, qCeil(style.socketRadius * 2) + 34);
+    const int railWidth = std::max(64, qCeil(style.bootLength + style.plugRadius * 2) + 24);
+    const int rowsPerRail = std::max(1, height / rowHeight);
+    int extent = 0;
     groupStarts.clear();
     columns.clear();
     for (int group = 0; group < int(cabinets.size()); ++group)
     {
         const auto &cabinet = cabinets[group];
         groupStarts.push_back(int(columns.size()));
+        groupOffsets.push_back(extent);
+        const auto addRails = [&](bool left, int column) {
+            if (!rear)
+                return;
+            std::vector<Endpoint> peers;
+            for (const auto &socket : cabinet.boundary.sockets)
+            {
+                if (socket.key.context != "main" || socket.output == left)
+                    continue;
+                const auto *wire = session->connection(socket.key);
+                if (!wire)
+                    continue;
+                const auto &peer = left ? wire->source : wire->target;
+                if (!session->socket(peer))
+                    peers.push_back(peer);
+            }
+            const int count = (int(peers.size()) + rowsPerRail - 1) / rowsPerRail;
+            for (int i = 0; i < count; ++i)
+            {
+                const int pos = extent + (left ? count - i - 1 : i) * railWidth;
+                const int first = i * rowsPerRail;
+                const int end = std::min(first + rowsPerRail, int(peers.size()));
+                graphRails.push_back({column, pos, left, {}, {peers.begin() + first, peers.begin() + end}});
+            }
+            extent += count * railWidth;
+        };
+        addRails(true, int(columns.size()));
         const int rows = int(deviceRows(cabinet.context, cabinet.boundary, true).size());
         for (int first = 0; first < rows; first += capacity)
         {
@@ -327,12 +363,18 @@ void RackWindow::Impl::layout()
             columns.back().length += size;
             columns.back().end = n + 1;
         }
+        for (int i = groupStarts.back(); i < int(columns.size()); ++i)
+        {
+            columns[i].offset = extent;
+            extent += stride();
+        }
+        addRails(false, int(columns.size()) - 1);
     }
     const int offset = currentIndex < int(previous.size()) && currentIndex < int(groupStarts.size())
-                           ? (groupStarts[currentIndex] - previous[currentIndex]) * stride()
+                           ? groupOffsets[currentIndex] - previous[currentIndex]
                            : 0;
     const int position = horizontal->value() + offset;
-    horizontal->setRange(0, std::max(0, int(columns.size()) * stride() + style.gap - q->width()));
+    horizontal->setRange(0, std::max(0, extent + style.gap - q->width()));
     horizontal->setValue(position);
     horizontal->setPageStep(q->width());
     horizontal->setSingleStep(96);
@@ -366,6 +408,27 @@ void RackWindow::Impl::layout()
     }
     if (rear)
     {
+        for (auto &rail : graphRails)
+        {
+            const int left = style.gap + rail.offset - horizontal->value();
+            rail.rect = {left, y, railWidth - 6, height};
+            const auto &cabinet = cabinets[columns[rail.column].group];
+            for (int row = 0; row < int(rail.ports.size()); ++row)
+            {
+                const auto &peer = rail.ports[row];
+                const auto *wire = session->connection(peer);
+                const auto local = jacks.find(rail.left ? wire->target : wire->source);
+                if (local == jacks.end())
+                    continue;
+                const QPoint center(rail.rect.center().x(), y + row * rowHeight + 35);
+                const int radius = qCeil(style.socketRadius);
+                const bool visible = viewport().contains(QRect(center - QPoint(radius, radius),
+                                                               QSize(2 * radius + 1, 2 * radius + 1)));
+                jacks[peer] = {center, rail.rect, {cabinet.context, "@io"}, local->second.index, 0, rail.left,
+                               visible, !wire->alive, rail.rect.width(), true, rail.column, true};
+                socketOrder.push_back(peer);
+            }
+        }
         // The keyboard order follows the graph, independent of scroll offsets.
         const auto append = [this](const Device &device) {
             for (const auto &socket : device.sockets)

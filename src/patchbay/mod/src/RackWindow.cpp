@@ -75,10 +75,20 @@ struct Column
     int group{};
     bool io{};
     int first{}, end{}, length{};
+    int offset{};
     QRect heading;
     QRect content;
     C::ScrollBarField *vertical{};
     int occupied{};
+};
+
+struct GraphRail
+{
+    int column{};
+    int offset{};
+    bool left{};
+    QRect rect;
+    std::vector<Endpoint> ports;
 };
 
 struct Bank
@@ -150,6 +160,7 @@ struct Jack
     int captionWidth{};
     bool hasCaption = true;
     int column{};
+    bool graph{};
     QRect captionRect() const
     {
         return {center.x() - captionWidth / 2, center.y() - 34, captionWidth, 18};
@@ -288,6 +299,8 @@ struct RackWindow::Impl
     std::vector<Cabinet> cabinets;
     std::vector<Column> columns;
     std::vector<int> groupStarts;
+    std::vector<int> groupOffsets;
+    std::vector<GraphRail> graphRails;
     std::vector<Strip> strips;
     std::map<Key, std::vector<PortRow>> rows;
     std::map<ControlKey, QWidget *> controls;
@@ -401,7 +414,7 @@ struct RackWindow::Impl
     }
     int x(int index) const
     {
-        return style.gap + index * stride() - horizontal->value();
+        return style.gap + columns[index].offset - horizontal->value();
     }
     const Cabinet *active() const
     {
@@ -438,6 +451,8 @@ struct RackWindow::Impl
     void paintColumn(QPainter &p, int index, bool hasBackdrop);
     void paintChassis(QPainter &p, const Strip &strip);
     void paintRearSockets(QPainter &p, const Strip &strip);
+    void paintSocket(QPainter &p, QPoint center, QColor color);
+    void paintGraphRails(QPainter &p);
     void paintFront(QPainter &p, const Strip &strip);
     void paintMeters(QPainter &p, const Strip &strip, const Bank &bank, bool output);
     void paintRear(QPainter &p, const Strip &strip);
@@ -566,7 +581,7 @@ void RackWindow::locate(const Id &context)
     d->synchronize();
     d->select(context);
     if (d->currentIndex < int(d->groupStarts.size()))
-        d->horizontal->setValue(d->groupStarts[d->currentIndex] * d->stride());
+        d->horizontal->setValue(d->groupOffsets[d->currentIndex]);
     d->reflow();
     setFocus(Qt::OtherFocusReason);
 }

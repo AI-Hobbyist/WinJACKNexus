@@ -275,6 +275,50 @@ void RackWindow::Impl::paintRear(QPainter &p, const Strip &strip)
     }
 }
 
+void RackWindow::Impl::paintSocket(QPainter &p, QPoint center, QColor color)
+{
+    const qreal radius = style.socketRadius;
+    if (physical)
+    {
+        QLinearGradient rim(center.x(), center.y() - radius, center.x(), center.y() + radius);
+        rim.setColorAt(0, style.plugMetalLight);
+        rim.setColorAt(0.48, style.socketRim);
+        rim.setColorAt(1, style.plugMetal);
+        C::drawMarker(p, center, radius, rim, style.plugShadow);
+        C::drawMarker(p, center, radius - 2, color, style.socketRim);
+        C::drawMarker(p, center, radius - 4, style.socketWall, style.plugInsulator);
+    }
+    else
+        C::drawMarker(p, center, radius, style.blank, color, style.plugMetalWidth);
+}
+
+void RackWindow::Impl::paintGraphRails(QPainter &p)
+{
+    for (const auto &rail : graphRails)
+    {
+        if (!rail.rect.intersects(viewport()))
+            continue;
+        const QRect title(rail.rect.left(), top(), rail.rect.width(), Style::heading);
+        box(p, title, style.header, style.edge);
+        label(p, title, rail.left ? "→ IN" : "OUT →", style.boundary, Face::readout, Qt::AlignCenter, true);
+        box(p, rail.rect, style.rear, style.edge);
+        for (const auto &key : rail.ports)
+        {
+            const auto found = jacks.find(key);
+            if (found == jacks.end())
+                continue;
+            const auto &jack = found->second;
+            const auto *wire = session->connection(key);
+            const auto *local = session->socket(rail.left ? wire->target : wire->source);
+            const auto color = jack.muted ? style.muted
+                               : local && local->kind == Core::PortKind::midi ? style.cableMidi
+                               : rail.left ? style.in : style.out;
+            label(p, jack.captionRect(), QString::number(jack.index + 1), color, Face::readout, Qt::AlignCenter);
+            paintSocket(p, jack.center, color);
+        }
+    }
+}
+
 void RackWindow::Impl::paintRearSockets(QPainter &p, const Strip &strip)
 {
     const auto &device = *strip.device;
@@ -348,26 +392,14 @@ void RackWindow::Impl::paintRearSockets(QPainter &p, const Strip &strip)
             label(p, jack.captionRect(), QString::number(index + 1), midi ? style.cableMidi : style.text,
                   Face::readout, Qt::AlignCenter);
         }
-        const qreal radius = style.socketRadius;
-        if (physical)
-        {
-            QLinearGradient rim(center.x(), center.y() - radius, center.x(), center.y() + radius);
-            rim.setColorAt(0, style.plugMetalLight);
-            rim.setColorAt(0.48, style.socketRim);
-            rim.setColorAt(1, style.plugMetal);
-            C::drawMarker(p, center, radius, rim, style.plugShadow);
-            C::drawMarker(p, center, radius - 2, color, style.socketRim);
-            C::drawMarker(p, center, radius - 4, style.socketWall, style.plugInsulator);
-        }
-        else
-            C::drawMarker(p, center, radius, style.blank, color, style.plugMetalWidth);
+        paintSocket(p, center, color);
         if (jack.muted)
             p.fillRect(center.x() - 4, center.y() - 1, 8, 2, style.muted);
         if (session->conflict(port.key))
         {
             p.setPen(QPen(style.cableInvalid, 2));
             p.setBrush(Qt::NoBrush);
-            p.drawEllipse(QPointF(center), radius + 4, radius + 4);
+            p.drawEllipse(QPointF(center), style.socketRadius + 4, style.socketRadius + 4);
         }
     }
 }

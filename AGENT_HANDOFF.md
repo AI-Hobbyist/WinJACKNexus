@@ -1,5 +1,12 @@
 # Agent 交接手册
 
+## 2026-12-19 · 顶层机架背板主图端口列
+
+- COMPLETED。broadcast-system 基于 15d427e，本记录随本次修改单独提交推送，交付提交号见 build/WinJACKNexus-Rack-Graph-Rails-Overlay.manifest.json。已有未跟踪资源保留。
+- RackControls、RackWindow 按组为主图已连接对端分配左右列，高度不足向外接续。RackDrawing、RackRear、RackLeads、RackWiring 复用插孔、线缆和断线交互。同步计划、指南、RackScaleChecks.inc 和 RackViewTests.cpp。未改变工程或音频处理。
+- PASS。Release 见 build/rack-rails-build2.log，原有 C4273 警告保留。Windows 实窗 build/rack-rails-ui.log 59 项，build/rack-rails-group.log 60 项。截图 build/rack-images-recovery/graph-rails.png 和 graph-rails-short.png。生命周期测试 SKIPPED (Prohibited by user policy)。
+- MANUAL/PENDING。实窗使用离线主图端口数据，未接入生产 JACK，未单独实测列头跳转和旋转。生产目录未修改。退出应用后覆盖 mod_patchbay.dll。
+
 ## 2026-12-19 · 顶层机架同名接口
 
 - COMPLETED。broadcast-system 基于 335c1de，随本记录提交并推送，最终提交号见 build/WinJACKNexus-Rack-Boundary-Names-Overlay.manifest.json。保留已有未跟踪资源。

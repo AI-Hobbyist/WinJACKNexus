@@ -605,6 +605,8 @@ int main(int argc, char **argv)
             run.midiPanels();
         else if (app.arguments().contains("--focus-wire"))
             run.wireFocus();
+        else if (app.arguments().contains("--graph-rails"))
+            run.graphRails();
         else if (app.arguments().contains("--numbered"))
             run.numberedPorts();
         else if (app.arguments().contains("--hardware"))
