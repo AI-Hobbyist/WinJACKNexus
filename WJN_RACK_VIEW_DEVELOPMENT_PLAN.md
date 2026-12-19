@@ -367,3 +367,9 @@ SF2 Loader、数字调音台、独立 Meterbridge 探针、系统音频及 MIDI 
 
 - PASS。Release 构建见 `build/rack-partial-build.log`。Windows 可见实窗中，冲突样例 440 项、正常旧工程 438 项、组件名称与参数操作 1,307 项通过，分别显示 3、3、7 次。见 `build/rack-partial-ui.log`、`build/rack-clean-legacy-ui.log`、`build/rack-components-ui.log`。测试使用构造工程，未读取用户实际工程。
 - 增量包 `build/WinJACKNexus-Rack-Partial-Recovery-Overlay.zip` 以已安装的 Phase 2 为基线，仅替换接线盘、内嵌语言资源的 UI DLL 和五份语言文件。原件摘要、四语清单、CRC 与 SHA-256 校验见 `build/rack-partial-package.log`。
+
+### 追加修复 · MONITOR 重新接线
+
+用户指定仅清理所给测试工程中 DigitalMixer 的 8 路 MONITOR 共 34 条旧接线，包含 16 条在线目标和 18 条离线目标。先备份，保留设备、参数和其余 63 条连接，重新加载后由用户手动接线。此选择只针对该文件，其他工程仍按原规则自动插入分线器。修复主图刷新时将两端在线且现场已断开的旧线重新合入快照的问题，继续保留离线恢复及一孔一线校验。
+
+- PASS。工程原件备份及 34 条接线差异核对见 `build/rack-monitor-clean.log`，Release 构建见 `build/rack-monitor-build.log`。用清理后工程的临时副本执行 `--monitor-project`，主图 8 路拖接、占用校验、删除一条现场快照记录后刷新及重新拖接通过。Windows 实窗 68 项、1 次显示，见 `build/rack-monitor-reconnect-ui.log` 和 `build/rack-images-monitor-reconnect/monitor-reconnected.png`。只验证离线画布和快照合并，未向 JACK 发送接线命令。测试接线不写回用户工程。

@@ -157,6 +157,87 @@
         action->trigger();
     }
 
+    // A supplied, cleaned legacy project is opened in an isolated offline
+    // canvas. Exercise the real pin gestures without attaching a JACK client.
+    void monitorReconnect(const QString &path)
+    {
+        QTemporaryDir temp;
+        const auto copy = temp.filePath("monitor.wjnproj");
+        expect(temp.isValid() && QFile::copy(path, copy), "copy monitor project");
+        const auto bytes = readFile(copy);
+        expect(main->loadProject(copy), "load cleaned monitor project");
+        const Id mixer = "DigitalMixer";
+        const Id monitor = QStringLiteral("监听").toStdString();
+        const auto monitorPort = [](const Id &id) { return id.starts_with("DigitalMixer:MONITOR_"); };
+        const auto edges = main->projectConnections();
+        expect(std::none_of(edges.begin(), edges.end(),
+                            [&](const auto &e) { return monitorPort(e.sourcePortId); }),
+               "monitor outputs have no saved or pending cables");
+        expect(main->migrationReport().value("nodes").toArray().isEmpty(),
+               "cleaned monitoring routes require no automatic splitter");
+
+        window->resize(
+            QSize(1480, 840).boundedTo(window->screen()->availableGeometry().size() - QSize(80, 140)));
+        window->move(window->screen()->availableGeometry().topLeft() + QPoint(20, 48));
+        main->zoomReset();
+        main->setConnectionConnectHandler({});
+        main->setConnectionDisconnectHandler({});
+        const auto pin = [&](const Id &client, const Id &id, bool output) {
+            const auto &ports = main->snapshot().ports;
+            const auto found =
+                std::find_if(ports.begin(), ports.end(), [&](const auto &p) { return p.id == id; });
+            expect(found != ports.end() && found->alive, "live monitor pin in project");
+            const auto row = std::count_if(ports.begin(), ports.end(), [&](const auto &p) {
+                return p.alive && p.clientId == client && p.direction == found->direction &&
+                       p.ordinal < found->ordinal;
+            });
+            for (auto *item : main->scene()->items())
+                if (item->data(0).toString().toStdString() == client)
+                    return item->mapToScene(
+                        QPointF(output ? item->boundingRect().width() - 4 : 4, 47 + 26 * row));
+            expect(false, "monitor node visible");
+            return QPointF{};
+        };
+        const auto drag = [&](const Id &suffix) {
+            const auto out = "DigitalMixer:MONITOR_" + suffix;
+            const auto in = monitor + ":" + suffix;
+            expect(main->canConnectPorts(out, in), "free monitor pair");
+            const auto a = pin(mixer, out, true), b = pin(monitor, in, false);
+            main->centerOn((a + b) / 2);
+            settle();
+            const auto start = main->mapFromScene(a), end = main->mapFromScene(b);
+            auto *view = main->viewport();
+            expect(view->rect().contains(start) && view->rect().contains(end), "both pins in viewport");
+            QTest::mousePress(view, Qt::LeftButton, {}, start);
+            QTest::mouseMove(view, (start + end) / 2, 20);
+            QTest::mouseMove(view, end, 20);
+            QTest::mouseRelease(view, Qt::LeftButton, {}, end);
+            settle();
+            const auto &routes = main->snapshot().connections;
+            expect(std::count_if(routes.begin(), routes.end(),
+                                 [&](const auto &e) {
+                                     return e.sourcePortId == out && e.destinationPortId == in;
+                                 }) == 1 &&
+                       !main->canConnectPorts(out, in),
+                   "drag connected exactly once");
+        };
+        for (const auto *suffix : {"L", "R", "C", "LFE", "Ls", "Rs", "Lrb", "Rrb"})
+            drag(suffix);
+        const auto previous = main->snapshot();
+        auto current = previous;
+        std::erase_if(current.connections,
+                      [](const auto &e) { return e.sourcePortId == "DigitalMixer:MONITOR_L"; });
+        mergeReboundConnections(previous, current, {});
+        expect(current.connections.size() + 1 == previous.connections.size(),
+               "refresh must not restore a disconnected live cable");
+        main->setSnapshot(current);
+        settle();
+        drag("L");
+        expect(readFile(copy) == bytes, "no write to opened project");
+        capture(window, "monitor-reconnected");
+        report("PASS eight MONITOR drags, live disconnect snapshot, re-patch and occupied checks");
+    }
+
     void migration()
     {
         QTemporaryDir area;

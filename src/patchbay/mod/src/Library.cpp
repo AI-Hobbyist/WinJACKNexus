@@ -2089,9 +2089,20 @@ void mergeReboundConnections(const Snapshot& previous,
 	                            Snapshot& current,
 	                            const ClientRebindings& rebindings)
 {
+	// A live JACK snapshot is authoritative for unchanged, online endpoints.
+	// Pending project restores are tracked separately by PatchbayCanvas.
+	std::unordered_set<std::string> online;
+	for (const auto& port : current.ports) {
+		if (port.alive)
+			online.insert(port.id);
+	}
 	for (const auto& connection : previous.connections) {
 		const auto sourcePortId = remapPortId(connection.sourcePortId, rebindings);
 		const auto destinationPortId = remapPortId(connection.destinationPortId, rebindings);
+		if (connection.alive && sourcePortId == connection.sourcePortId
+			&& destinationPortId == connection.destinationPortId
+			&& online.contains(sourcePortId) && online.contains(destinationPortId))
+			continue;
 		const auto exists = std::any_of(current.connections.cbegin(), current.connections.cend(), [&sourcePortId, &destinationPortId](const auto& currentConnection) {
 			return currentConnection.sourcePortId == sourcePortId
 				&& currentConnection.destinationPortId == destinationPortId;
@@ -3246,9 +3257,9 @@ public:
 						node->setClientId(rebound->second);
 				}
 				mergeReboundClientMetadata(previousSnapshot, snapshot, reboundClients);
+				mergeReboundConnections(previousSnapshot, snapshot, reboundClients);
 				preserveLoadedModuleClients(previousSnapshot, snapshot, loadedModuleNodes_);
 				preserveOfflineJackRecords(previousSnapshot, snapshot, reboundClients);
-				mergeReboundConnections(previousSnapshot, snapshot, reboundClients);
 				for (const auto& node : loadedModuleNodes_) {
 					if (!isDigitalMixerModule(node->modulePath()) || !node->hasClient()) continue;
 					WinJACKNexus::Common::DigitalMixerState mixerState;

@@ -1,5 +1,11 @@
 # Agent 交接手册
 
+## 2026-12-19 · MONITOR 主图重新接线
+
+- **COMPLETED**　分支 `broadcast-system` 基线 `7217e70`。按确认备份测试工程，移除 8 路 MONITOR 的 34 条旧接线，其余 63 条及设备参数未改。原件备份后缀为 `.before-monitor-34.bak`，文件未纳入版本库。应用中已有的旧工程勿回存覆盖清理后的文件。
+- **改动及交付**　接线盘 `Library.cpp` 不再把现场已断开的在线连接合回快照。定向用例位于 `RackMigrationChecks.inc` 和 `RackViewTests.cpp`，检查结果见计划末尾。仅本次修复单次提交推送，保留原有未跟踪项。交付包 `build/WinJACKNexus-Monitor-Reconnect-Overlay.zip` 仅替换 `mod_patchbay.dll`，包清单记录提交号和摘要，校验日志 `build/rack-monitor-package.log`。
+- **PASS**　Release 编译与 68 项离线实窗检查。在线 JACK 与生产安装未验证，生命周期 SKIPPED（Prohibited by user policy）。保留已记录的 C4273 告警。用户退出后替换 DLL，重新打开清理后的工程手动接线。
+
 ## 2026-12-19 · 旧工程部分恢复与添加组件
 
 - **COMPLETED**　在 `broadcast-system` 的 `0228b66` 基线上，修改接线盘 LegacyRecovery、PatchbayCanvas、迁移提示和参数操作，更新四语、两项定向检查、用户指南及计划。合为一个修复提交推送，提交号以本节所在提交为准。保留原有未跟踪文件。
