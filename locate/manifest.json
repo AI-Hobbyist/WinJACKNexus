@@ -420,6 +420,8 @@
       "rack.migrate.capacity",
       "rack.migrate.missing",
       "rack.migrate.identity",
+      "rack.migrate.partial",
+      "rack.migrate.skipped",
       "rack.migrate.type",
       "rack.migrate.direction",
       "rack.migrate.occupied",

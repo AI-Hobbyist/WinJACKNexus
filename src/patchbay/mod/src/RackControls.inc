@@ -525,7 +525,7 @@ void RackWindow::Impl::placeActions(Strip &strip)
         auto *all = add(Icon::parameters, rackText("rack.parameters", "All parameters"),
                         [this, key] { parameters(key, false); });
         auto *pin =
-            add(Icon::addKnob, rackText("rack.addKnob", "Add knob"), [this, key] { parameters(key, true); });
+            add(Icon::addKnob, rackText("rack.addKnob", "Add component"), [this, key] { parameters(key, true); });
         all->setEnabled(strip.device->online);
         pin->setEnabled(strip.device->online);
         pin->setObjectName("rack.addKnob");

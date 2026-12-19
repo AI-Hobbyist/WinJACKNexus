@@ -1,5 +1,11 @@
 # Agent 交接手册
 
+## 2026-12-19 · 旧工程部分恢复与添加组件
+
+- **COMPLETED**　在 `broadcast-system` 的 `0228b66` 基线上，修改接线盘 LegacyRecovery、PatchbayCanvas、迁移提示和参数操作，更新四语、两项定向检查、用户指南及计划。合为一个修复提交推送，提交号以本节所在提交为准。保留原有未跟踪文件。
+- **PASS**　Release 及三个定向 Windows 实窗用例通过，见[开发计划末尾](WJN_RACK_VIEW_DEVELOPMENT_PLAN.md)。`build/WinJACKNexus-Rack-Partial-Recovery-Overlay.zip` 共七项，SHA-256 `5ed3179810cbe4f10f94f61c39fdf23035a1385cb48473cb67e472605ab5b547`，生产目录只读。
+- **范围**　仅处理旧工程的身份冲突，无法解析或剩余拓扑无法安全转换仍拒绝加载。截图对应原工程未提供，实际文件和安装验收 MANUAL/PENDING。生命周期 SKIPPED（Prohibited by user policy），无在线 JACK 或 offscreen 测试。已有 C4273 警告未改。部署时备份后退出并覆盖，部分恢复后查看跳过项并另存副本。
+
 ## 2026-12-19 · 虚拟机架 Phase 2
 
 - **COMPLETED**　P2.1–P2.7 功能、定向验证、用户与开发文档及 Windows Release 增量包已完成。用户已验收 Phase 1，原型保留在 Penpot「新建文件 3」Page 1，修订 72。分项结果、例外及日志索引见[开发计划第 12 节](WJN_RACK_VIEW_DEVELOPMENT_PLAN.md#12-phase-2-交付核对)。

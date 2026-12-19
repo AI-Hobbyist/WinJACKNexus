@@ -56,6 +56,8 @@
 #include <QClipboard>
 #include <QUrl>
 #include <QSettings>
+#include <QMap>
+#include <QSet>
 #include <QSaveFile>
 #include <QSignalBlocker>
 #include <QScopedValueRollback>
@@ -837,6 +839,7 @@ QString modulePathFromStorage(const QString &storedModulePath)
 }
 
 #include "ProjectNodes.inc"
+#include "LegacyRecovery.inc"
 }
 
 #include "RackArchive.inc"
@@ -1331,7 +1334,7 @@ bool PatchbayCanvas::saveProject(const QString &filePath,
                             {QStringLiteral("switches"), QJsonArray{}}};
     if (!writeProjectNodes(root, modules, subGraphs))
         return false;
-    if (version == 3 && !migrationReport_.isEmpty())
+    if (!migrationReport_.isEmpty() && (version == 3 || migrationReport_.contains("skipped")))
         root.insert("rackMigration", migrationReport_);
     if (!rackLayout_.cabinets.empty())
         root.insert(QStringLiteral("rackView"), rackLayout_.save());
@@ -1383,7 +1386,8 @@ bool PatchbayCanvas::loadProject(const QString &filePath,
     }
 
     Snapshot project;
-    const auto root = document.object();
+    auto root = document.object();
+    const auto skipped = version < 3 ? recoverLegacyIdentities(root) : QJsonArray{};
     const auto switchValue = root.value(QStringLiteral("signalSwitchStateBase64"));
     WinJACKNexus::ControlDeck::State switchState;
     if (!switchValue.isUndefined() &&
@@ -1440,6 +1444,12 @@ bool PatchbayCanvas::loadProject(const QString &filePath,
     if (!WinJACKNexus::Patchbay::Rack::prepareProject(version, project, loadedModules, loadedSubGraphs,
                                                       conversion, migrationError_))
         return false;
+    if (!skipped.isEmpty())
+    {
+        conversion.insert("schema", 1);
+        conversion.insert("sourceVersion", version);
+        conversion.insert("skipped", skipped);
+    }
     // Publish only after validation, including disconnected branches and every
     // virtual graph, so a rejected project cannot change the current session.
     migrationSource_ = conversion.isEmpty() ? QString{} : QFileInfo(filePath).absoluteFilePath();

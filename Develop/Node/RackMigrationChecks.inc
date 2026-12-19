@@ -169,7 +169,28 @@
                    "write offline fixture");
             return path;
         };
-        const auto original = localFile("legacy", legacyFixture());
+        auto fixture = legacyFixture();
+        const bool partial = QCoreApplication::arguments().contains("--partial");
+        if (partial)
+        {
+            const auto id = QStringLiteral("耳机");
+            const QJsonObject module{{"client", id}, {"path", "a.dll"}};
+            fixture.insert("modules", QJsonArray{module, module});
+            fixture.insert("vsts", QJsonArray{QJsonObject{{"node", id}, {"modulePath", "b.dll"}}});
+            fixture.insert("connections", QJsonArray{QJsonObject{{"source", id + ":out"},
+                                                                 {"destination", "monitor:in"}}});
+            auto pages = fixture.value("subgraphs").toArray();
+            auto top = pages.first().toObject();
+            auto cabinets = top.value("nodes").toArray();
+            cabinets.append(cabinets.first().toObject());
+            cabinets.append(QJsonObject{{"id", "dup"}, {"name", "A"}});
+            cabinets.append(QJsonObject{{"id", "dup"}, {"name", "B"}});
+            top.insert("nodes", cabinets);
+            pages.replace(0, top);
+            pages.append(QJsonObject{{"context", "main/dup"}});
+            fixture.insert("subgraphs", pages);
+        }
+        const auto original = localFile("legacy", fixture);
         const auto saved = readFile(original);
         const auto generation = main->rackGeneration();
         bool found{};
@@ -187,6 +208,8 @@
             }
             else
                 report("Migration rejected: " + main->migrationError());
+            if (partial)
+                expect(dialog->windowTitle() == QStringLiteral("工程已部分恢复"), "partial recovery notice");
             capture(dialog, "31-conversion");
             dialog->reject();
         });
@@ -200,6 +223,12 @@
         voice = canvas("main/subgraph-1/subgraph-1");
         expect(root && voice, "two restored cabinets");
         const auto audit = main->migrationReport();
+        if (partial)
+        {
+            expect(audit.value("skipped").toArray().size() == 6 &&
+                       main->subGraphNodes().size() == 1 && main->logicalConnections().empty(),
+                   "duplicate clients and ambiguous subtree isolated without losing clean cabinet");
+        }
         const auto nodes = audit.value("nodes").toArray();
         report(QString("MIGRATED generated=%1 loaded=%2 pending=%3 total rewrites=%4")
                    .arg(nodes.size())

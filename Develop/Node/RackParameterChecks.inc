@@ -162,7 +162,9 @@
         const double start = model.find(left)->value;
         QTimer::singleShot(250, rack,
                            [&] { chooseMapping(left, QStringLiteral("左阈值"), "36-parameter-preview"); });
-        QTest::mouseClick(rackControl(comp, "rack.addKnob"), Qt::LeftButton);
+        auto *addComponent = rackControl(comp, "rack.addKnob");
+        expect(addComponent->toolTip() == QStringLiteral("添加组件"), "generic component action");
+        QTest::mouseClick(addComponent, Qt::LeftButton);
         settle(120);
         auto layout = session->device(context, comp)->layout;
         expect(layout.custom && layout.knobs.size() == 7 && layout.knobs.back().parameter == left &&

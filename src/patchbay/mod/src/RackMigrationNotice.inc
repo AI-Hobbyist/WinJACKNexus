@@ -7,7 +7,10 @@ bool showRackMigration(QWidget *owner, const QJsonObject &report, const QString 
     QDialog dialog(owner);
     dialog.setObjectName("patchbay.rackMigration");
     const bool ok = failure.isEmpty();
-    dialog.setWindowTitle(ok ? patchText("rack.migrate.title", "Connections converted")
+    const auto skipped = report.value("skipped").toArray();
+    const bool partial = ok && !skipped.isEmpty();
+    dialog.setWindowTitle(partial ? patchText("rack.migrate.partial", "Project partially recovered")
+                          : ok ? patchText("rack.migrate.title", "Connections converted")
                              : patchText("rack.migrate.failed", "Cannot safely convert connections"));
     auto *column = new QVBoxLayout(&dialog);
     const auto nodes = report.value("nodes").toArray();
@@ -15,7 +18,10 @@ bool showRackMigration(QWidget *owner, const QJsonObject &report, const QString 
     summary->setTextFormat(Qt::PlainText);
     summary->setWordWrap(true);
     summary->setText(
-        ok ? patchText(
+        partial ? patchText("rack.migrate.skipped",
+                            "Skipped conflicting records and related connections ({count}). Save a copy to keep the original.",
+                            {{"count", skipped.size()}})
+        : ok ? patchText(
                  "rack.migrate.summary",
                  "Added {count} splitters. All branches are on. Audio gain is unchanged. Save a copy to keep the original.",
                  {{"count", nodes.size()}})
@@ -24,6 +30,11 @@ bool showRackMigration(QWidget *owner, const QJsonObject &report, const QString 
     QStringList rows;
     if (!ok)
         rows.append(failure);
+    for (const auto &entry : skipped)
+    {
+        const auto item = entry.toObject();
+        rows.append(item.value("context").toString() + " / " + item.value("id").toString());
+    }
     for (const auto &node : nodes)
     {
         const auto item = node.toObject();

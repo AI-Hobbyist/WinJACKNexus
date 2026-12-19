@@ -223,7 +223,7 @@ void RackWindow::Impl::pinMenu(const Key &key, int index, QPoint point)
 {
     QMenu menu(q);
     auto *edit = menu.addAction(rackText("rack.rebind", "Rename or rebind"));
-    auto *remove = menu.addAction(rackText("rack.removeKnob", "Remove knob"));
+    auto *remove = menu.addAction(rackText("rack.removeKnob", "Remove component"));
     const auto identity = generation;
     auto *chosen = menu.exec(point);
     if (!chosen || identity != generation || !models.contains(key))
@@ -328,7 +328,7 @@ void RackWindow::Impl::parameters(Key key, bool add, int replace)
     QDialog dialog(q);
     dialog.setObjectName("rack.parameterBrowser");
     dialog.setWindowTitle(
-        (add ? rackText("rack.addKnob", "Add knob") : rackText("rack.parameters", "All parameters")) +
+        (add ? rackText("rack.addKnob", "Add component") : rackText("rack.parameters", "All parameters")) +
         "   ·   " + model.name);
     dialog.resize(QSize(1060, 584).boundedTo(q->screen()->availableGeometry().size() - QSize(64, 84)));
     auto *root = new QVBoxLayout(&dialog);
@@ -412,7 +412,7 @@ void RackWindow::Impl::parameters(Key key, bool add, int replace)
     usePanelBackground(hint);
     details->addWidget(hint);
     auto *buttons = new C::DialogButtonBar(QDialogButtonBox::Cancel, &dialog);
-    auto *apply = buttons->addButton(rackText("rack.addKnob", "Add knob"), QDialogButtonBox::AcceptRole);
+    auto *apply = buttons->addButton(rackText("rack.addKnob", "Add component"), QDialogButtonBox::AcceptRole);
     apply->setEnabled(false);
     apply->setObjectName("rack.applyMapping");
     alias->setEnabled(false);
@@ -480,9 +480,9 @@ void RackWindow::Impl::parameters(Key key, bool add, int replace)
         const auto &entry = model.entries[row];
         const int match = existing(entry);
         apply->setEnabled(entry.writable && model.available);
-        apply->setText(match >= 0 && match != replace ? rackText("rack.locateKnob", "Locate knob")
+        apply->setText(match >= 0 && match != replace ? rackText("rack.locateKnob", "Locate component")
                        : replace >= 0                 ? rackText("rack.updatePin", "Update mapping")
-                                                      : rackText("rack.addKnob", "Add knob"));
+                                                      : rackText("rack.addKnob", "Add component"));
         const bool isList = entry.list && !entry.choices.isEmpty();
         const bool isSwitch = !isList && entry.steps == 1;
         const bool hasControl = entry.writable && model.available;

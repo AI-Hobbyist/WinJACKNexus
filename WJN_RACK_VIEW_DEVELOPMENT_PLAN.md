@@ -360,3 +360,10 @@ SF2 Loader、数字调音台、独立 Meterbridge 探针、系统音频及 MIDI 
 - **PASS**　`build/rack-release-overlay.log` 以 `D:\Program Files\WinJACKNexus` 为只读基线。交付 `build/WinJACKNexus-Rack-Phase2-Release-Overlay.zip`，11,449,333 字节，129 个替换项、13 个新增项。清单 `.manifest.json` 与校验文件 `.zip.sha256` 单独放在同一目录。归档 SHA-256 为 `ddd56cdc343064446624872d2c524ac12686869874799cb09f3ac41eb0c97979`。
 - **PASS**　核验 ZIP 目录、CRC、文件摘要、24 个 x64 文件和 1 个 x86 文件、16 个节点的机架控制入口、84 个程序和模块对项目 DLL 的 3,814 个具名导入。主程序和 38 个 Control Deck 模块的四语清单合计 5,876 项。8 个现有主题副本和两套模板的内置默认包已补充 102 个机架与 27 个公共控件 Token。原有图片、字体和其他模块资源保持不变。
 - **安装与回退**　未覆盖生产环境。安装前请按清单备份旧文件及工程，正常退出应用后按目录结构覆盖。回退时恢复清单的替换项，仅移除本次新增且未被修改的文件，用原版打开迁移前工程。详见[使用指南](WJN_RACK_VIEW_GUIDE.md#故障与回退)。
+
+### 追加修复 · 旧工程部分恢复与组件命名
+
+按用户确认，v1/v2 工程在临时数据中合并完全相同的重复记录，隔离归属不明的冲突记录及相关接线，保留独立设备、正常分支与可识别的离线目标，再执行原有分线器迁移和拓扑校验。部分恢复提供明细并强制另存，无法解析或不能安全校验时不替换当前工程。v3 与独立机架仍严格校验。前面板统一使用「添加组件」「移除组件」「定位组件」，保留原映射格式与控件标识。
+
+- PASS。Release 构建见 `build/rack-partial-build.log`。Windows 可见实窗中，冲突样例 440 项、正常旧工程 438 项、组件名称与参数操作 1,307 项通过，分别显示 3、3、7 次。见 `build/rack-partial-ui.log`、`build/rack-clean-legacy-ui.log`、`build/rack-components-ui.log`。测试使用构造工程，未读取用户实际工程。
+- 增量包 `build/WinJACKNexus-Rack-Partial-Recovery-Overlay.zip` 以已安装的 Phase 2 为基线，仅替换接线盘、内嵌语言资源的 UI DLL 和五份语言文件。原件摘要、四语清单、CRC 与 SHA-256 校验见 `build/rack-partial-package.log`。
