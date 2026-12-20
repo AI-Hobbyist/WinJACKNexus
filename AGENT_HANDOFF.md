@@ -1,5 +1,13 @@
 # Agent 交接手册
 
+## 2026-12-20 · 中文 README、GitHub Wiki 与 main 合并
+
+- **COMPLETED**　用户要求更新根目录中文 README 和 Wiki，提交推送后将 `broadcast-system` 合入 `main` 并停留在 `main`。文档基线 `45c20d57`，合并前远端 `main` 为 `7549b84d`，其文件树与共同祖先 `5bfc5c38` 一致。主仓库只改 `README.md`、`Docs/Wiki/{Rack-View,Control-Deck,Broadcast-System}.md` 和本记录。三份外语 README、应用源码及原有未跟踪素材、主题和工具目录均保留。
+- **Wiki 已推送并核对**　`WinJACKNexus.wiki.git` 的 `master` 从 `6ad9e7d` 快进至 `f42c38eeddc6a88776aea396758887507dc70d44`。新增机架页，更新首页、侧栏、操作指南和相关模块，共 16 个文件。其余 6 个文件与原版本逐字节一致。三份仓库 Wiki 源页与发布内容一致。
+- **PASS**　通过 GitHub Releases 核实 `1.0.1` 和 `WJN_Release.7z`，区分发行包与后续源码功能。`build/readme-wiki-20261220.log` 记录 23 个 Markdown 文件、23 张表、126 个 Wiki 链接、50 个仓库路径与工作流、20 个侧栏内容页、38 个控制面板节点版本、机架菜单文案和广播 JSON 核对。两仓库 `git diff --check` 通过。沙箱内 Git 读取用户全局忽略文件有权限警告，远端操作使用本机 Git 环境。
+- **交付核对**　本记录随文档提交至 `broadcast-system`。普通合并保留两支历史，提交号以 `git log -1 --format="%H %P" main` 的合并提交及第二父提交为准。用 `git ls-remote origin refs/heads/main refs/heads/broadcast-system` 比对，确认合并树与文档分支一致、当前分支为 `main`、无已跟踪改动。本次不发布新版本，不改安装目录。
+- **SKIPPED**　仅更新文档与合并已有提交，未构建或运行应用。人工页面审校已跳过（用户指令），第三方链接只检查地址格式和域名，未验证外站可用性。生命周期测试 SKIPPED (Prohibited by user policy)。无新增功能实施或部署任务。
+
 ## 快捷栏空分类与设置入口 · COMPLETED
 
 broadcast-system 基于 17ec2076。本条随功能同提交，推送后用远端 HEAD 核对，交付提交号见 build/WinJACKNexus-Quick-Visibility-Overlay.manifest.json。仅本次七个文件，原有未跟踪素材和工具目录保留。

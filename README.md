@@ -2,86 +2,83 @@
 
 [简体中文](README.md) · [日本語](README.ja.md) · [English](README.en.md) · [한국어](README.ko.md)
 
-面向 Windows x64 的模块化音频与 MIDI 路由工具。通过图形化接线盘连接 JACK 端口，将设备、调音台、原生效果、VST 宿主和子图组合成自己的处理链。
+WinJACKNexus 是 Windows x64 上的音频与 MIDI 路由工具。在接线盘里连接 JACK 端口，把设备、调音台、Native Fx 和 VST 插件串成处理链。常用的一组设备可以放进机架，在前面板调参数，在后面板接线。
 
-## 当前提供
+[下载发行包](https://github.com/AI-Hobbyist/WinJACKNexus/releases) · [安装与首次启动](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Getting-Started) · [使用指南](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/User-Guide) · [常见问题](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/FAQ)
 
-| 功能 | 内容 |
-| --- | --- |
-| 接线盘 | 可视化音频/MIDI 连线、工程保存与恢复、子图 |
-| 设备节点 | WASAPI 输入/输出、系统 MIDI 输入/输出 |
-| 调音台 | 数字调音台，以及 8/16/24 通道 Classic Mixer |
-| Native Fx | Gate、31 段图示 EQ、De-Esser、Compressor、Limiter、Delay、参数 EQ、Reverb |
-| 电平桥 | 多通道电平显示、历史曲线与 CSV 记录 |
-| VST 宿主 | VST3；本地配置也支持 VST2，需自行准备相应 SDK |
-| MIDI Tools | 通道拆分、16×16 矩阵、SF2/SFZ 音源加载 |
-| Control Deck（控制面板） | 信号开关、音效按钮、单声道峰值表、多声道增益旋钮 |
-| 广播与远程音频 | JACK-only 广播节点、独立远程音频服务端、UDP 上行及 HTTP WAV/Opus 收听 |
-| 外观和语言 | 主题 Token、自定义主题；简体中文、日语、英语、韩语 |
-
-## 广播与独立远程音频服务端
-
-广播发送节点位于 `nodes/lan_remote_audio/` (`LAN & Remote Audio`)，仅支持 JACK。一个实例可管理多条 Mono、Stereo、5.1、7.1 流及多级分类，使用独立窗口；每轨提供总体峰值表、M/S、增益旋钮及默认关闭的本地实时监听。输入用于广播源，输出用于同布局本地监听；关闭窗口不会停止处理。
-
-独立 Rust 服务端定位为远程音频功能的公共后端，广播发布和转发是当前已实现的第一组能力，后续计划扩展其他涉及远程音频的功能；这些后续能力尚未提供。当前程序名为 `bc-server`，不依赖 WinJACKNexus、Qt、JACK 或音频设备。
-
-- 发布控制需要 Bearer Token，音频上行走 UDP；听众匿名 HTTP GET 选择流/声道与 WAV 或 Opus 格式，成功响应为标准 `audio/*`。服务端不转码。
-- 服务端支持 `--config server.json`，显式命令行参数覆盖 JSON；配置中的证书/Token 路径按配置文件目录解析，便于复制部署。
-- TLS 可选：证书和私钥均不设置时提供 HTTP/WS，适合 NGINX 反代；两者同时设置时直接提供 HTTPS/WSS。NGINX 的 HTTP 反代不承载 UDP，推流端口需单独到达同一公网主机。TLS 不加密当前 UDP 载荷，其保护为会话鉴权与 HMAC 完整性校验。
-- 独立 **Build standalone broadcast server** Action 提供 Windows x64、Linux x64、Linux ARM64 原生构建及归档/SHA-256，具体平台成功状态以实际 Actions 运行为准。
-
-部署和 NGINX 示例见 [服务端说明](bc/server/README.md)，收听参数见 [CLI 收听工具](bc/listen/README.md)，操作入口见 [广播与远程音频 Wiki](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Broadcast-System)。浏览器原生播放、人工听音/安装及真实 JACK/环绕声硬件验收未记为通过。
-
-## Control Deck
-
-以下节点都支持主图和子图，每个版本为独立 DLL；节点自身不带 GUI，在快捷栏打开“控制面板”统一操作。
-
-| 控件 | 版本与行为 |
-| --- | --- |
-| 信号开关 | 单声道、立体声、5.1、7.1、MIDI；新建默认启用，控制信号通断 |
-| 音效按钮 | 仅立体声输出；点击或全局快捷键触发一次，再次触发从头播放 |
-| 峰值电平表 | 仅单声道输入，无输出端口，刻度 −72～+12 dBFS；右键切换水平/垂直 |
-| 增益旋钮 | 单声道、立体声、5.1、7.1；一个旋钮同时控制该节点全部声道，单位 dB，范围可调整 |
-
-- 在编辑器中拖动排列。Ctrl 多选或框选后，通过右键菜单设置尺寸、颜色、分组、自由/网格对齐；分组卡片可改名并整体拖动。信号开关可建立互斥关系，也可独立操作。
-- 控件名称与图中节点名称同步；默认继承主题颜色，也可单独指定颜色。
-- 锁定布局后，编辑器背景隐藏，保留已经排列好的控件及位置，置顶显示在普通应用窗口前。快捷栏下拉菜单提供锁定、解锁、鼠标穿透及打开编辑器入口。
-- “控件透明度”只影响控件。启用鼠标穿透时，使用 Alt+左键操作；旋钮可通过该操作打开数值输入。
-- 音效按钮右键加载文件、设置全局快捷键。其他应用前台时也能触发；快捷键冲突时保留原设置。支持 BASS/BASSmix 及已安装兼容解码扩展支持的格式；已验证 WAV、AIFF、MP3、OGG、MOD。额外 x64 BASS 解码 DLL 放在 `control_deck/bass_plugins/`，然后重启应用。
-- 工程文件以 Base64 保存 Control Deck 的布局、窗口大小/位置、分组、关系、颜色、尺寸、控件透明度、穿透状态以及节点设置。音效保存文件路径和快捷键，音频文件本身仍在外部；重新打开工程不会自动播放。
-
-所有控件节点统一归类为 `Control Deck`，节点目录为 `nodes/control_deck/`。主模块 `control_deck.dll` 放在程序同级目录，主面板语言资源已并入程序的 `locate/`。旧工程的 `nodes/signal_switch/` 路径会自动映射至已安装的新目录，节点 DLL 名和保存身份保持不变。峰值表从待测信号分支接入，不串联在信号链中。
-
-## 调音台窗口
-
-数字调音台的「通道总览」和「通道详情」是独立的顶层窗口，各自带有任务栏缩略图：可以单独切到前台，最小化主调音台时也不会跟着最小化。
-
-在「通道详情」中切换通道（包括「监听」）时，「通道总览」的高亮和主调音台的滚动位置会同步跟随；在总览中选择通道会打开该通道的详情，并同样让主调音台同步。
+> **版本说明**　本页介绍当前源码。[1.0.1 整合包](https://github.com/AI-Hobbyist/WinJACKNexus/releases/tag/1.0.1) 已有接线盘、子图和基础控制面板。机架视图、分线器、广播推流以及控制面板的多声道峰值表、分析表盘和响度表组均在该版本之后加入。
 
 ## 下载与运行
 
-需要 Windows x64、JACK2 和 Microsoft Visual C++ 运行库。解压后保留目录结构，运行 `WinJACKNexus.exe`。连接实际设备前先检查 JACK 配置与接线。
+1. 从 Releases 下载 `WJN_Release.7z` 并解压。安装 `1_安装JACK.exe`，需要虚拟音频线时再安装 `2_安装VAC.exe`。系统还需要 Microsoft Visual C++ 运行库。
+2. 解压 `3_解压WinJACKNexus.7z`，保留目录结构，运行 `WinJACKNexus.exe`。
+3. 若 JACK 尚未就绪，程序会按设置尝试自动启动或打开「JACK 服务器设置」。确认驱动、设备和采样率，点「启动 JACK」。服务器就绪后程序继续启动，直接关闭设置窗口会退出程序。
+4. 打开[接线盘](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Patchbay)，添加 WASAPI 输入并选择录音设备。把一条有信号的输出接到单声道电平探针，打开电平表桥查看读数。这个例子无需接通扬声器。用「文件 → 保存工程」保存为 `.wjnproj`。
 
-整合包发布在 [GitHub Releases](https://github.com/AI-Hobbyist/WinJACKNexus/releases)。下载 `WJN_Release.7z`，解压后按顺序运行 `1_安装JACK.exe`、`2_安装VAC.exe`，再解压 `3_解压WinJACKNexus.7z` 并运行 `WinJACKNexus.exe`。
+**增量覆盖包**需要匹配的完整安装。先备份工程和将被替换的文件，等音频工作结束后正常退出程序，再按相对路径覆盖。
 
-启动时会先确认 JACK 服务器是否可用。没有可用服务器时，若启用了「JACK 服务器设置」中的自动启动，会先用该设置尝试启动；仍未就绪就显示模态的「JACK 服务器设置」窗口，服务器就绪后该窗口自动关闭并继续启动。直接关闭这个窗口会退出应用。
+## 功能导航
 
-「全局设置 → Windows 进程优先级」提供低、低于正常、正常、高于正常、高和实时六档。修改会立即应用到本程序，并用于此后启动的子进程（jackd、VST 宿主进程和 VST 扫描器）；已经在运行的子进程保持原有优先级。实时优先级可能影响整个系统的响应，并且需要额外的 Windows 权限；Windows 拒绝该优先级时会恢复原值并提示失败。
+| 想做什么 | 从哪里开始 |
+| --- | --- |
+| 接入声卡、虚拟音频线或 MIDI 设备 | [设备节点](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Device-Nodes)提供 WASAPI 和系统 MIDI 输入、输出 |
+| 整理和复用处理链 | [机架](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Rack-View)支持嵌套子图、参数映射、音频与 MIDI 分配和汇合、独立导入导出 |
+| 混音与监听 | [数字调音台](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Mixer)支持 AUX、Sub Mix、监听和 FX 链，也可使用 [8、16、24 通道 Classic Mixer](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Classic-Mixer) |
+| 处理声音 | [Native Fx](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Native-Fx) 包含 Gate、31 段图示 EQ、De-Esser、Compressor、Limiter、Delay、参量 EQ 和 Reverb |
+| 加载第三方插件 | [VST 宿主](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/VST-Host)支持 VST3，本地构建 VST2 支持需另备 SDK |
+| 路由 MIDI 或加载音源 | [MIDI Tools](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/MIDI-Tools) 提供通道拆分、16×16 矩阵和 SF2/SFZ 加载器 |
+| 查看电平和响度 | [电平表桥](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Meterbridge)集中显示多路探针，支持历史曲线和 CSV 记录 |
+| 集中控制和分析 | [Control Deck](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Control-Deck) 可自由排列信号开关、音效按钮、增益旋钮、电平表、分析表盘和响度表组 |
+| 向其他设备推流 | [广播与远程音频](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Broadcast-System)支持多条流、本地监听、独立服务端和 WAV / Opus 收听 |
+| 调整外观与语言 | [主题](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Themes)支持自定义配色、字体和背景。界面提供简体中文、日语、英语、韩语 |
 
-GitHub 的 **Actions → Build full Release package → Run workflow** 可手动全量编译 Release。成功后在该次运行的 Artifacts 下载 `WinJACKNexus-Release-x64-VST3`，内含完整应用 ZIP、SHA256 校验文件、Qt 运行时、全部当前模块，以及 `prerequisites/` 下的 JACK2 和 VC++ x64/x86 安装程序。先安装这些运行依赖。该 Action 明确关闭 VST2，保留 VST3；首次云端构建结果以 Actions 为准。
+## 在机架中接线
 
-增量覆盖包需要已有的匹配版本。请在方便时自行关闭应用，备份后覆盖并重启；不要在音频运行中替换 DLL。完整包和增量包不能混为一谈。
+从节点库的「子图」分类添加机架。双击机架节点打开机架视图，右键选「编辑子图」可以继续在节点图中工作。两个视图共用设备和接线，拖动面板排序不会改变信号流。
 
-## 完成状态与预告
+以压缩器为例，切到「后面板」，按声道连接下列路径。每个箭头表示信号方向，同编号的 `EXT-IN` 与 `SEND`、`RETURN` 与 `EXT-OUT` 在机架 I/O 内部已配对。
 
-Control Deck 的开关、音效、峰值表、四种增益旋钮、布局操作和工程保存恢复已实现，并通过 Release 构建、离线处理及 Windows 实窗自动检查。实测包括其他进程前台时的音效快捷键和四语显示；真实设备/JACK 连线、安装及人工验收仍未验证。
+`主图信号源 → EXT-IN → SEND → 压缩器 → RETURN → EXT-OUT → 主图目标`
 
-启动前的 JACK 服务器检查、进程优先级设置，以及「通道总览」「通道详情」的独立任务栏与联动行为均已实现。
+- 顶层机架两侧的空孔可右键选「连接到」，按主图设备选择空闲端口。切回「前面板」，用「全部参数」查看参数，用「添加组件」把常用控制放到面板上。
+- 每个插孔接一条线。要同时送往扬声器和电平探针，用分配型分线器。要把多路信号送到同一输入，用汇合型分线器。音频汇合按单位增益相加，请留意削波。
+- 打开旧工程遇到「接线已自动转换」时，先查看转换清单，再「另存为副本」保留原件。复用单个机架可另存为 `.wjnrack`，导入后重新连接外部端口。第三方插件和外部媒体需另备。
 
-**预告：** DAW Bridge、Carla 集成及尚未交付的主会话音频设备管理流程仍在规划或开发中，不属于当前已完成功能。未完成事项不会因文档列出而视为可用。
+详见[机架使用指南](WJN_RACK_VIEW_GUIDE.md)，包括跨柜接线、离线设备恢复、键盘操作和旧工程迁移。
 
-## 主题与许可
+## Control Deck
 
-主题制作见 [自定义主题](Docs/Theme-Customization.md)。开发接口见 [开发指南](Develop/Development-Guide.md)。
+在主图或子图添加 Control Deck 节点，再从快捷栏选择「控制面板 → 打开编辑器」。可以拖动、框选、分组并锁定布局，让控件置顶。启用鼠标穿透后，用 Alt + 左键操作控件。
 
-WinJACKNexus 自有源码采用 [AGPL-3.0](LICENSE)。Qt、JACK、VST SDK、FluidSynth、sfizz、BASS/BASSmix 等依赖保留各自许可；具体文本随发行包提供。BASS 的使用条件见随包 `licenses/bass.txt` 与 `licenses/bassmix.txt`。
+| 控件 | 用法 |
+| --- | --- |
+| 信号开关与增益旋钮 | 开关默认开启，可设互斥组，另有 MIDI 版本。增益旋钮联动本节点的全部声道 |
+| 音效按钮 | 立体声输出，点击或用全局快捷键从头播放。工程保存路径和快捷键，音频文件另存 |
+| 峰值电平表与响度表组 | 峰值按声道独立显示，响度按整组测量。响度表组可选数字或电平表模式，并可在后台记录 CSV |
+| 分析表盘 | 示波器、声谱图、频谱直方图、频谱曲线图和极坐标能量图。右键可调整对应的显示模式与布局 |
+
+除音效按钮和 MIDI 开关外，以上音频控件均提供单声道、立体声、5.1 和 7.1 版本。测量节点只有输入。需要同时播放和测量时，请从分配型分线器接入。开启响度 CSV 记录后，默认写入程序目录下的 `lufs_log`，目录不可写时可在「全局设置」更改。
+
+## 广播与远程音频
+
+在主图的 `LAN & Remote Audio` 分类添加「广播推流节点」。新节点预建一条立体声流，可调整为单声道、5.1 或 7.1，也可添加更多流并分组。将信号接入对应输入，按需开启「实时监听」。保存服务器设置后点「开始推流」，再复制整条流或单个声道的收听地址。关闭窗口后推流继续。
+
+独立 Rust 服务端 `bc-server` 无需安装 WinJACKNexus、Qt 或 JACK。发布控制需要 Token，音频经 UDP 上传。听众通过 HTTP 或 HTTPS 匿名收听 WAV 或 Opus，服务端只转发，不转码。使用 NGINX 时需单独转发 UDP，HTTPS 不会加密 UDP 音频载荷。
+
+[服务端配置与反向代理](bc/server/README.md) · [命令行收听工具](bc/listen/README.md) · [广播操作指南](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Broadcast-System)
+
+## 窗口与设置
+
+- 快捷栏只列出主图的 VST 实例。机架、主图 VST 和系统设备没有条目时，对应按钮会隐藏。子图插件可从机架或节点图打开。
+- 从系统托盘打开「全局设置」。没有可用托盘时，快捷栏会提供设置入口。「Windows 进程优先级」立即作用于本程序，之后启动的 jackd、VST 宿主和扫描器会沿用该设置。已有子进程保持原值。实时优先级可能影响系统响应，Windows 拒绝修改时会恢复原值并提示失败。
+- 数字调音台的「通道总览」「通道详情」各有独立任务栏缩略图。切换通道时，总览高亮和主调音台滚动位置同步更新。有关 AUX Pre / Post 的信号路径，见 [1.0.1 更新日志](Docs/CHANGELOG-1.0.1.md)。
+
+## 构建与许可
+
+DAW Bridge、Carla 集成和主会话音频设备管理仍在规划或开发中。各版本的交付范围请查阅对应的 [Release 说明](https://github.com/AI-Hobbyist/WinJACKNexus/releases)。
+
+在 Actions 中手动运行 [Build full Release package](.github/workflows/release.yml)，成功后下载 `WinJACKNexus-Release-x64-VST3`。其中包含应用 ZIP、SHA-256 校验文件和 `prerequisites/` 下的 JACK2 与 VC++ 运行库安装程序。该工作流只启用 VST3。独立服务端使用 [Build standalone broadcast server](.github/workflows/broadcast-server.yml)，目标平台为 Windows x64、Linux x64 和 Linux ARM64。
+
+[开发指南](Develop/Development-Guide.md) · [机架前面板适配](Develop/Node/Rack-Front-Panel.md) · [自定义主题](Docs/Theme-Customization.md)
+
+WinJACKNexus 自有源码采用 [AGPL-3.0](LICENSE)。Qt、JACK、VST SDK、FluidSynth、sfizz、BASS/BASSmix 等依赖保留各自许可。BASS 使用条件见随包的 `licenses/bass.txt` 和 `licenses/bassmix.txt`。
