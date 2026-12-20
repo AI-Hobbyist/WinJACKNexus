@@ -2,12 +2,14 @@
 
 ## 2026-12-20 · Windows x64 1.1 完整发行
 
-- **IN_PROGRESS**　从 `main` 的 `8f959565` 全量重编 Release，保留 VST2 和 VST3。按用户最终选择从根目录原版 `WJN_Release.7z` 提取配套软件，输出 `build/WJN_Release.7z` 和 SHA-256 文件，通过 GitHub API 发布正式版 `1.1`。原压缩包保持不变。
+- **COMPLETED**　从 `main` 的 `8f959565` 全量重编 Release，保留 VST2 和 VST3。2026-12-20 02:36:56 UTC 通过 GitHub API 发布 [WinJACKNexus 1.1](https://github.com/AI-Hobbyist/WinJACKNexus/releases/tag/1.1)，已核对为最新正式版。远端标签 `1.1` 指向 `3367cf436a0f873bb667c84d77bb64538731690f`。根目录用户原包 `WJN_Release.7z` 未修改。
 - **文档范围**　同步简中、英文、日文和韩文 README 到仓库。发行包不放 README，安装步骤单独写在 `INSTALL.txt`，保留第三方许可。
 - **配套软件**　使用原包的 JACK2 1.9.22、VAC 4.71 Full、VC++ x64 / x86 和 8 个已发行主题。用户已确认有公开再分发 VAC Full 的授权。提取后 VAC 曾被火绒隔离，恢复后签名有效且 SHA-256 与原包一致。未执行安装程序。JACK 安装程序未签名，SHA-256 与仓库记录一致。
 - **PASS**　首轮全编报 C2665，`Develop/Node/SubGraphTests.cpp` 的测试数据仍直接传端口描述。改为同主程序一样传入描述与 `ioPower`，未改处理逻辑。重新清理两项 Win32 助手并在既有 `build` 全量重编 x64 Release `ALL_BUILD`，退出码 0。配置、首轮错误、通过日志及源码指纹见 `build/1.1-{configure,release-build-C2665,release-build}.log` 和 `build/1.1-release-build.json`。编译仍有 C4273 和第三方依赖警告。
 - **PASS**　版本资源、嵌入清单、局部 clang-format、四语 README（每份 34 个链接和 19 处界面用语）、广播和机架离线测试、Control Deck 状态检查通过。Windows 实窗机架接线通过 90 项，显示 9 次，系统字体 Microsoft YaHei UI，未连接 JACK。预检覆盖 120 个 PE 文件、68 个节点导出、56 组四语目录和 10 个主题包。见 `build/1.1-{versions,docs,offline,control-deck,rack-ui,dependencies,app-preflight,themes}.log`。
-- **源码交付**　版本文件为 `CMakeLists.txt`、`src/app/WinJACKNexus.rc`、`src/app/WinJACKNexus.manifest` 和 `src/common/src/Library.cpp`。另改上述子图测试、四份 README、`Docs/CHANGELOG-1.1.md` 与本记录。只提交这 11 个文件，保留所有原有未跟踪文件。推送并核对 `main` 后，以对应提交生成发行清单，核对两层压缩包后上传草稿并发布。
+- **源码交付**　`3367cf43` 已推送并核对。版本文件为 `CMakeLists.txt`、`src/app/WinJACKNexus.rc`、`src/app/WinJACKNexus.manifest` 和 `src/common/src/Library.cpp`。另改上述子图测试、四份 README、`Docs/CHANGELOG-1.1.md` 与本记录。共 11 个文件。GitHub Wiki 的首页、安装页、功能概览和 VST 宿主页已更新，远端 `master` 已核对为 `0d97df3e49c45232cecd051616ba8f1825884c22`，见 `build/1.1-wiki-final.log`。
+- **打包与发布 PASS**　`build/WJN_Release.7z` 共 105,798,251 字节，SHA-256 为 `d1135df9646e43b1657f520f183c7521e3b847b52053cfcd098a333fa59d3696`。外层 3 项与内层 533 项均通过 7-Zip、路径、CRC、逐文件 SHA-256 检查，未打入项目 README。GitHub 草稿附件校验后发布，匿名下载整合包和 `WJN_Release.7z.sha256` 均与本地一致。详见 `build/1.1-package.log`、`build/1.1-release-manifest.json`、`build/1.1-github-*.log` 和 `build/1.1-public-verification.json`。
+- **结束状态**　发布后的主仓库提交仅更新本交接记录，继续停留在 `main`，不移动版本标签。记录提交前已跟踪文件干净，原有未跟踪文件、主题、素材和本地工具均保留。可用 `git ls-remote origin refs/heads/main refs/tags/1.1` 与 `git status -sb` 对照本地状态。无剩余发布步骤。
 - **SKIPPED**　人工安装与听音验收已跳过（用户指令），未验证现场 JACK、真实硬件或在线推流，未改运行中的程序。生命周期测试 SKIPPED (Prohibited by user policy)，包括含此类场景的子图测试程序，仅编译该目标。
 
 ## 2026-12-20 · 中文 README、GitHub Wiki 与 main 合并
