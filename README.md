@@ -2,16 +2,16 @@
 
 [简体中文](README.md) · [日本語](README.ja.md) · [English](README.en.md) · [한국어](README.ko.md)
 
-WinJACKNexus 是 Windows x64 上的音频与 MIDI 路由工具。在接线盘里连接 JACK 端口，把设备、调音台、Native Fx 和 VST 插件串成处理链。常用的一组设备可以放进机架，在前面板调参数，在后面板接线。
+WinJACKNexus 是 Windows x64 上的实时音频处理与 MIDI 路由工具，可用作直播机架。在接线盘里连接 JACK 端口，把设备、调音台、Native Fx 和 VST 插件串成处理链。常用的一组设备可以放进机架，在前面板调参数，在后面板接线。
 
 [下载发行包](https://github.com/AI-Hobbyist/WinJACKNexus/releases) · [安装与首次启动](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Getting-Started) · [使用指南](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/User-Guide) · [常见问题](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/FAQ)
 
-> **版本说明**　本页介绍当前源码。[1.0.1 整合包](https://github.com/AI-Hobbyist/WinJACKNexus/releases/tag/1.0.1) 已有接线盘、子图和基础控制面板。机架视图、分线器、广播推流以及控制面板的多声道峰值表、分析表盘和响度表组均在该版本之后加入。
+> **[1.1 更新与升级说明](Docs/CHANGELOG-1.1.md)**　1.1 新增机架视图、分线器、广播推流，以及控制面板的多声道峰值表、分析表盘和响度表组。从 [1.0.1](https://github.com/AI-Hobbyist/WinJACKNexus/releases/tag/1.0.1) 升级时，请先备份工程，检查接线转换清单后另存副本。
 
 ## 下载与运行
 
-1. 从 Releases 下载 `WJN_Release.7z` 并解压。安装 `1_安装JACK.exe`，需要虚拟音频线时再安装 `2_安装VAC.exe`。系统还需要 Microsoft Visual C++ 运行库。
-2. 解压 `3_解压WinJACKNexus.7z`，保留目录结构，运行 `WinJACKNexus.exe`。
+1. 解压 `WJN_Release.7z` 整合包，安装 `1_安装JACK.exe`，需要虚拟音频线时再安装 `2_安装VAC.exe`。已有可用的 JACK2 或虚拟音频线时可跳过相应安装步骤。
+2. 解压 `3_解压WinJACKNexus.7z`，保留目录结构。按需安装 `prerequisites/` 中的 Microsoft Visual C++ x64、x86 运行库，然后运行 `WinJACKNexus.exe`。
 3. 若 JACK 尚未就绪，程序会按设置尝试自动启动或打开「JACK 服务器设置」。确认驱动、设备和采样率，点「启动 JACK」。服务器就绪后程序继续启动，直接关闭设置窗口会退出程序。
 4. 打开[接线盘](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Patchbay)，添加 WASAPI 输入并选择录音设备。把一条有信号的输出接到单声道电平探针，打开电平表桥查看读数。这个例子无需接通扬声器。用「文件 → 保存工程」保存为 `.wjnproj`。
 
@@ -25,7 +25,7 @@ WinJACKNexus 是 Windows x64 上的音频与 MIDI 路由工具。在接线盘里
 | 整理和复用处理链 | [机架](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Rack-View)支持嵌套子图、参数映射、音频与 MIDI 分配和汇合、独立导入导出 |
 | 混音与监听 | [数字调音台](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Mixer)支持 AUX、Sub Mix、监听和 FX 链，也可使用 [8、16、24 通道 Classic Mixer](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Classic-Mixer) |
 | 处理声音 | [Native Fx](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Native-Fx) 包含 Gate、31 段图示 EQ、De-Esser、Compressor、Limiter、Delay、参量 EQ 和 Reverb |
-| 加载第三方插件 | [VST 宿主](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/VST-Host)支持 VST3，本地构建 VST2 支持需另备 SDK |
+| 加载第三方插件 | 1.1 整合包的 [VST 宿主](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/VST-Host)支持 VST2 和 VST3。自行构建 VST2 支持需另备 SDK |
 | 路由 MIDI 或加载音源 | [MIDI Tools](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/MIDI-Tools) 提供通道拆分、16×16 矩阵和 SF2/SFZ 加载器 |
 | 查看电平和响度 | [电平表桥](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Meterbridge)集中显示多路探针，支持历史曲线和 CSV 记录 |
 | 集中控制和分析 | [Control Deck](https://github.com/AI-Hobbyist/WinJACKNexus/wiki/Control-Deck) 可自由排列信号开关、音效按钮、增益旋钮、电平表、分析表盘和响度表组 |

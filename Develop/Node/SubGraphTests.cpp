@@ -252,7 +252,7 @@ int main(int argc, char **argv)
             description.id = input ? "clock/in" : "clock/out";
             description.portId = description.id + ":port";
             description.kind = WinJACKNexus::Patchbay::Core::PortKind::audio;
-            clockRoot.interfaces.push_back(description);
+            clockRoot.interfaces.push_back({description, clockRoot.ioPower});
             clockRoot.ports.emplace_back();
             auto &port = clockRoot.ports.back();
             port.id = description.portId;

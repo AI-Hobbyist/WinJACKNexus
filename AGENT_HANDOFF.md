@@ -1,5 +1,15 @@
 # Agent 交接手册
 
+## 2026-12-20 · Windows x64 1.1 完整发行
+
+- **IN_PROGRESS**　从 `main` 的 `8f959565` 全量重编 Release，保留 VST2 和 VST3。按用户最终选择从根目录原版 `WJN_Release.7z` 提取配套软件，输出 `build/WJN_Release.7z` 和 SHA-256 文件，通过 GitHub API 发布正式版 `1.1`。原压缩包保持不变。
+- **文档范围**　同步简中、英文、日文和韩文 README 到仓库。发行包不放 README，安装步骤单独写在 `INSTALL.txt`，保留第三方许可。
+- **配套软件**　使用原包的 JACK2 1.9.22、VAC 4.71 Full、VC++ x64 / x86 和 8 个已发行主题。用户已确认有公开再分发 VAC Full 的授权。提取后 VAC 曾被火绒隔离，恢复后签名有效且 SHA-256 与原包一致。未执行安装程序。JACK 安装程序未签名，SHA-256 与仓库记录一致。
+- **PASS**　首轮全编报 C2665，`Develop/Node/SubGraphTests.cpp` 的测试数据仍直接传端口描述。改为同主程序一样传入描述与 `ioPower`，未改处理逻辑。重新清理两项 Win32 助手并在既有 `build` 全量重编 x64 Release `ALL_BUILD`，退出码 0。配置、首轮错误、通过日志及源码指纹见 `build/1.1-{configure,release-build-C2665,release-build}.log` 和 `build/1.1-release-build.json`。编译仍有 C4273 和第三方依赖警告。
+- **PASS**　版本资源、嵌入清单、局部 clang-format、四语 README（每份 34 个链接和 19 处界面用语）、广播和机架离线测试、Control Deck 状态检查通过。Windows 实窗机架接线通过 90 项，显示 9 次，系统字体 Microsoft YaHei UI，未连接 JACK。预检覆盖 120 个 PE 文件、68 个节点导出、56 组四语目录和 10 个主题包。见 `build/1.1-{versions,docs,offline,control-deck,rack-ui,dependencies,app-preflight,themes}.log`。
+- **源码交付**　版本文件为 `CMakeLists.txt`、`src/app/WinJACKNexus.rc`、`src/app/WinJACKNexus.manifest` 和 `src/common/src/Library.cpp`。另改上述子图测试、四份 README、`Docs/CHANGELOG-1.1.md` 与本记录。只提交这 11 个文件，保留所有原有未跟踪文件。推送并核对 `main` 后，以对应提交生成发行清单，核对两层压缩包后上传草稿并发布。
+- **SKIPPED**　人工安装与听音验收已跳过（用户指令），未验证现场 JACK、真实硬件或在线推流，未改运行中的程序。生命周期测试 SKIPPED (Prohibited by user policy)，包括含此类场景的子图测试程序，仅编译该目标。
+
 ## 2026-12-20 · 中文 README、GitHub Wiki 与 main 合并
 
 - **COMPLETED**　用户要求更新根目录中文 README 和 Wiki，提交推送后将 `broadcast-system` 合入 `main` 并停留在 `main`。文档基线 `45c20d57`，合并前远端 `main` 为 `7549b84d`，其文件树与共同祖先 `5bfc5c38` 一致。主仓库只改 `README.md`、`Docs/Wiki/{Rack-View,Control-Deck,Broadcast-System}.md` 和本记录。三份外语 README、应用源码及原有未跟踪素材、主题和工具目录均保留。
