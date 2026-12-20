@@ -5,7 +5,7 @@
   "language": "ko-KR",
   "domains": {
     "signalSwitch.loudness-mono": {
-      "name": "라우드니스 미터 mono",
+      "name": "라우드니스 미터 모노",
       "analysisCombined": "통합 모드",
       "analysisSeparate": "채널별 모드",
       "analysisLinear": "선형 주파수",

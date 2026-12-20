@@ -15,6 +15,12 @@ add_library(
     src/HistoryChartWidget.cpp
     src/Controls.cpp
     src/ConsoleControls.cpp
+    src/RackStyle.cpp
+    include/WinJACKNexus/UI/RackStyle.hpp
+    src/RackSounds.cpp
+    include/WinJACKNexus/UI/RackSounds.hpp
+    src/SplitterPanel.cpp
+    include/WinJACKNexus/UI/SplitterPanel.hpp
     src/ClassicMixerWindow.cpp
     src/HistoryLegendWidget.cpp
     src/MetricReadout.cpp
@@ -79,7 +85,7 @@ target_link_libraries(
     PUBLIC Qt6::Widgets WinJACKNexus::Common
     PRIVATE WinJACKNexus::Node)
 add_dependencies(ui wjn_default_theme)
-target_link_libraries(ui PRIVATE classic_mixer_core)
+target_link_libraries(ui PRIVATE classic_mixer_core xaudio2 ole32 uuid)
 
 find_package(
     Qt6ZlibPrivate

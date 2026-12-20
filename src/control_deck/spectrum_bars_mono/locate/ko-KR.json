@@ -5,7 +5,7 @@
   "language": "ko-KR",
   "domains": {
     "signalSwitch.spectrum-bars-mono": {
-      "name": "주파수 막대 그래프 mono",
+      "name": "주파수 막대 그래프 모노",
       "analysisCombined": "통합 모드",
       "analysisSeparate": "채널별 모드",
       "analysisLinear": "선형 주파수",

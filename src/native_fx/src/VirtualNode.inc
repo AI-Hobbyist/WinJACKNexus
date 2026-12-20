@@ -105,7 +105,25 @@ bool hasModeLayout(uint32_t mode) const noexcept
     return mode == WJN_NODE_MODE_VIRT ? virtualPrepared_ : hasFixedPortLayout();
 }
 
+const char *rackRequest(const char *json)
+{
+#if WJN_FX_MODULE_INDEX == 4 || WJN_FX_MODULE_INDEX == 5 || WJN_FX_MODULE_INDEX == 7
+    auto &parameters = values_;
+    auto &editor = window_;
+#else
+    auto &parameters = settings_;
+    auto &editor = effectWidget_;
+#endif
+    return rack_.request(json, parameters, [&](int channel) {
+        for (int i = channel < 0 ? 0 : channel; i < (channel < 0 ? 8 : channel + 1); ++i)
+            atomic_[i].store(parameters[i]);
+        if (editor)
+            editor->setParameters(parameters);
+    });
+}
+
 private:
+    NativeRack rack_;
 const uint32_t mode_;
 uint32_t maxVirtualFrames_{};
 bool virtualPrepared_{};

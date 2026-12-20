@@ -5,7 +5,7 @@
   "language": "ja-JP",
   "domains": {
     "signalSwitch.spectrum-bars-stereo": {
-      "name": "スペクトル棒グラフ stereo",
+      "name": "スペクトル棒グラフ ステレオ",
       "analysisCombined": "総合表示",
       "analysisSeparate": "チャンネル別",
       "analysisLinear": "線形周波数",

@@ -13,6 +13,7 @@
  *
  * SPDX-License-Identifier: AGPL-3.0-only
  */
+#include <WinJACKNexus/UI/Controls.hpp>
 #include <WinJACKNexus/UI/HistoryLegendWidget.hpp>
 
 #include <QFontMetrics>
@@ -121,6 +122,7 @@ void HistoryLegendWidget::paintEvent(QPaintEvent *)
                              ? (entry.color.isValid() ? entry.color : accent)
                              : Qt::NoBrush);
         painter.drawRoundedRect(box, 2.0, 2.0);
+        Controls::drawDisplayFinish(painter, box, 2.0);
         if (entry.visible && entry.enabled)
         {
             painter.setPen(

@@ -5,7 +5,7 @@
   "language": "ko-KR",
   "domains": {
     "signalSwitch.oscilloscope-stereo": {
-      "name": "오실로스코프 stereo",
+      "name": "오실로스코프 스테레오",
       "analysisCombined": "통합 모드",
       "analysisSeparate": "채널별 모드",
       "analysisLinear": "선형 주파수",

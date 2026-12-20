@@ -35,6 +35,11 @@ void focusOutline(QPainter &painter, QWidget &widget, const QString &scope)
     painter.setPen(color(widget, scope, "border-focus", QPalette::Highlight));
     painter.drawRoundedRect(QRectF(widget.rect()).adjusted(1, 1, -1, -1), 4, 4);
 }
+double knobStep(const QWidget &knob)
+{
+    const auto step = knob.property("wjn.normalizedStep").toDouble();
+    return std::isfinite(step) && step > 0 && step <= 1 ? step : 0.01;
+}
 } // namespace
 
 ConsoleKnob::ConsoleKnob(QString scope, NumericControlSpec spec, bool logarithmic, QWidget *parent)
@@ -134,7 +139,11 @@ void ConsoleKnob::paintEvent(QPaintEvent *)
                    ? QString::fromUtf8("−∞")
                    : QString::number(value_, 'f', spec_.decimals) + unit_;
     }
-    drawText(painter, readout(), text, font(), colors.text);
+    const auto display = property("wjn.formattedReadout").toString();
+    if (display.isEmpty())
+        drawText(painter, readout(), text, font(), colors.text);
+    else
+        drawElidedText(painter, readout(), display, font(), colors.text);
     focusOutline(painter, *this, scope_);
 }
 void ConsoleKnob::mousePressEvent(QMouseEvent *event)
@@ -168,16 +177,17 @@ void ConsoleKnob::mouseDoubleClickEvent(QMouseEvent *event)
 void ConsoleKnob::wheelEvent(QWheelEvent *event)
 {
     if (hasFocus())
-        apply(fromNormalized(normalized(value_) + event->angleDelta().y() / 12000.0));
+        apply(fromNormalized(normalized(value_) + event->angleDelta().y() / 120.0 * knobStep(*this)));
     else
         event->ignore();
 }
 void ConsoleKnob::keyPressEvent(QKeyEvent *event)
 {
+    const auto step = knobStep(*this);
     if (event->key() == Qt::Key_Up || event->key() == Qt::Key_Right)
-        apply(fromNormalized(normalized(value_) + 0.01));
+        apply(fromNormalized(normalized(value_) + step));
     else if (event->key() == Qt::Key_Down || event->key() == Qt::Key_Left)
-        apply(fromNormalized(normalized(value_) - 0.01));
+        apply(fromNormalized(normalized(value_) - step));
     else if (event->key() == Qt::Key_Home)
         apply(spec_.defaultValue);
     else if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
@@ -263,10 +273,12 @@ void ConsoleFader::paintEvent(QPaintEvent *)
     for (int side = 0; side < channels_; ++side)
         drawMeter(painter, {55.0 + side * 14, track().top(), 12, track().height()},
                   meters_[side].levelDb(), meters_[side].peakDb(), meter);
-    for (int db : {-72, -60, -48, -36, -24, -12, 0, 12})
-        meter.ticks.push_back(
-            {double(db), db > 0 ? "+" + QString::number(db) : QString::number(db)});
-    drawMeterScale(painter, {84, track().top(), 36, track().height()}, meter);
+    if (!property("wjn.hideMeterScale").toBool())
+    {
+        for (int db : {-72, -60, -48, -36, -24, -12, 0, 12})
+            meter.ticks.push_back({double(db), db > 0 ? "+" + QString::number(db) : QString::number(db)});
+        drawMeterScale(painter, {84, track().top(), 36, track().height()}, meter);
+    }
     drawText(painter, {0, double(height() - 25), double(width()), 24}, decibels(value_), font(),
              color(*this, scope_, "text-primary", QPalette::WindowText));
     focusOutline(painter, *this, scope_);
@@ -330,6 +342,7 @@ void ConsoleSeparator::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
     painter.fillRect(rect(), color(*this, scope_, "channel-divider", QPalette::Mid));
+    drawDisplayFinish(painter, rect());
 }
 
 void bindConsoleTheme(QWidget *root, const QString &scope)

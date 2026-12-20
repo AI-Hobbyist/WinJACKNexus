@@ -325,6 +325,23 @@ sample at the former interval while their bars animate every display
 frame. Peak markers use the latter duration. These preferences are stored in
 the application's `QSettings` entry.
 
+`ApplicationSettings` stores the rack fan mode (`RackFanMode::stationary`,
+`constant`, or `signal`, default `signal`). The `rackFanMode`,
+`rackFanSpeedPercent` and `rackFanWindowSeconds` getters have corresponding
+setters and `Changed` signals. Fixed speed is 1–100% (default 50%, 120 RPM
+at 100%). The moving window is 0.1–30.0 seconds in tenths (default 2.0).
+Changing modes preserves both values. The rack's existing display timer
+drives the blades. All views of a device share its motion history.
+
+`ApplicationSettings::rackSoundsEnabled()` defaults to false. The empty
+`rackSoundDevice()` endpoint follows Windows. Both settings provide matching
+setters and change signals. `UI::rackSoundOutputs()` returns the active render
+endpoints with stable IDs and localized names. `UI::playRackSound(RackSound)`
+is for accepted user actions on the GUI thread. The worker plays
+`powerOn`, `powerOff`, `connectCable` and `disconnectCable` outside the
+project graph. It reads the [replaceable WAV files](../sfx/README.md)
+on each action and stays silent for missing files and unavailable devices.
+
 `processPriorityClass()` returns the applied Windows process priority class
 (default `ABOVE_NORMAL_PRIORITY_CLASS`; also used for invalid saved values).
 `setProcessPriorityClass(quint32, QString*)`
@@ -504,7 +521,7 @@ All four SEL strip types have an 音量 knob bound directly to the strip's fader
 
 ### S2 宿主语言与标准按钮扩展（S2 Release 与实窗验证通过）
 
-宿主初始化与查询/绑定入口见 `HostI18n.hpp` 和 `Docs/I18n-API.md`。`TrayController::initializeFallback()` 在没有系统托盘时建立快捷栏及原生上下文菜单；`setQuickAccessSettingsAction(QAction*)` 将宿主全局设置动作接到快捷栏，动作由调用方持有，控制器使用 QPointer。
+宿主初始化与查询/绑定入口见 `HostI18n.hpp` 和 `Docs/I18n-API.md`。`TrayController::initializeFallback()` 在没有系统托盘时建立快捷栏及原生上下文菜单；`setQuickAccessSettingsAction(QAction*)` 仅在无托盘回退模式将宿主全局设置动作接到快捷栏，正常模式保留托盘菜单入口。动作由调用方持有，控制器使用 QPointer。
 
 `Controls::DialogButtonBar::button(StandardButton)` 返回通过共享控件替换的标准按钮；LanguageChange 时同步其 Qt 标准译文。`IconManager::bindThemedIcon(QAbstractButton*, name, size=QSize(20,20))` 将主题文字颜色用于图标遮罩，绑定由按钮持有，调色板/主题属性变化后更新。`IconActionButton` 按实际字体和可用宽度省略显示长文本，完整 text 与无障碍名称保留；省略时 tooltip 保留完整名称及既有说明。
 
@@ -630,3 +647,60 @@ Control Deck 数字卡片及多声道分区排列支持默认垂直、水平和�
 极坐标图的右键“显示模式”提供“声道射线”（默认，兼容旧工程）和“填充能量轮廓”。新模式复用 common/MixerPolarCurve 的功率域插值与时间平滑，以及公共 UI 的 drawPolarCurve；显示半透明闭合空间能量轮廓、固定声道方位圆点及标签。半径沿用 −72 至 +12 dBFS，虚线环标记 0 dBFS；无信号时轮廓回到中心，不归一化放大微弱信号。单声道、立体声、5.1、7.1 均支持，模式保存在既有 analysisOverlay 字段（极坐标下 true 表示填充轮廓），缺省 false 保持射线模式。
 
 5.1/7.1 的 LFE 在中心另绘不同颜色的圆形强度轮廓，半径按 LFE 自身 RMS 映射；不参与空间轮廓插值，不赋予方位。LFE 静音时强度圈收至中心，保留中心标记及 LFE 标签。主题 Token 为全局 analysis-polar-stroke（空间轮廓/方位点）、analysis-polar-fill（含透明度的填充色）、analysis-polar-lfe-stroke（独立 LFE 圈/标记）。颜色、网格和文字均来自公共主题系统。
+
+## 公共外观与分段电平表
+
+`UI::Controls` 的外观选项适用于公共控件、组合控件、共享绘图函数和表头、列表项等内部绘制。未指定时沿用数字扁平外观和连续电平表。子控件沿父链查找最近的显式设置，到所属顶层窗口为止。独立编辑器和 Qt 原生菜单不会继承机架样式。
+
+| 接口 | 用法 |
+| --- | --- |
+| `setAppearance(QWidget *, Appearance)`、`appearance(const QWidget *)` | `hardware` 为拟物，`digital` 为数字扁平，`inherit` 清除本级设置。查询返回当前生效的外观。 |
+| `setMeterDisplay(QWidget *, MeterDisplay)`、`meterDisplay(const QWidget *)` | 可单独指定 `segmented` 或 `continuous`，也可用 `inherit` 恢复继承。没有显式表型时，拟物使用分段 LED，数字扁平使用连续表。 |
+| `PaintAppearance(QPainter &, const QWidget *)` | 给缓存图层的画笔绑定所属控件的有效设置，作用域结束时恢复。直接绘制 QWidget 时自动读取所属控件。 |
+| `PaintAppearance(QPainter &, Appearance, MeterDisplay = MeterDisplay::inherit)` | 仅对当前画笔显式选择外观和可选表型。可嵌套，`appearanceFor`、`meterDisplayFor` 读取画笔当前值。 |
+| `drawDisplayFinish(QPainter &, const QRectF &, qreal radius = 0)` | 在已有读数或图表上绘制玻璃反光和内边框，数字扁平模式直接返回。 |
+
+```cpp
+namespace C = WinJACKNexus::UI::Controls;
+C::setAppearance(panel, C::Appearance::hardware);
+C::setMeterDisplay(channelMeter, C::MeterDisplay::continuous);
+C::setAppearance(nameEditor, C::Appearance::digital);
+```
+
+切换外观只更新绘制。旋钮归一化范围、推子刻度、数据源、原有参数回调和控件命中区不变。分段表按现有 `MeterStyle` 的方向、量程、起点和分区计算各格，保留峰值线、标签和刻度。自绘组件使用公共画笔函数，主题扩展位于 `--wjn-theme-controls-`，定义见 [controls.css](../themes/template/host/controls.css)。
+
+机架使用 `ApplicationSettings::rackAppearance()`、`setRackAppearance(RackAppearance)` 和 `rackAppearanceChanged`。设置键 `rackAppearance` 的值为 `hardware` 或 `digital`，空值和未知值使用 `hardware`。只在机架窗口根节点设置公共外观。平面背板使用 `PowerButton`，没有风扇、通风孔、直流插头和估算铭牌。风扇设置保留，接线路由和插头角度继续共用。
+
+## 机架面板与参数读数
+
+`UI::Controls::RackStyle` 从当前公共主题快照解析机架颜色、间距、线缆和插头尺寸，`icon` 提供矢量图标，`apply` 绑定公共按钮颜色。主题切换后重建样式与图标。机架窗口复用 `AnimatedWidget` 的帧率和可见性控制，使用 `ScrollBarField`、`ConsoleKnob`、`ToggleField`、`ChoiceField` 和 `IconActionButton`。
+
+公共控件 `Controls::PowerButton(const PowerButtonStyle &, QWidget *)` 继承 `IconActionButton`。通过 `setPowerStyle` 传入主题中的面板、边框、开启、关闭、文字五种颜色。按键和鼠标切换或外部 `setChecked` 均同步矢量图标，屏蔽信号时同样生效。回读只需 `setChecked`，业务写入可绑定 `clicked`。自绘缩放画布使用 `Controls::drawPowerButton(painter, bounds, on, style)`，调用方保留命中、滚动、裁剪与业务提交。数字调音台将两种接口分别用于 FX 链和模块、AUX 总发送及各 AUX/Submix 发送。调用方提供可访问名称与本地化提示。
+
+`RackStyle::powerButton(QWidget *parent) const` 将机架主题应用到公共 `PowerButton`，由父窗口持有。效果器总开关把旁路值反转为启用状态，普通布尔映射保留原值，分线器开关按组工作。
+
+`RackStyle::rockerButton(QWidget *parent) const` 返回可勾选的公共 `IconActionButton`，自绘凹槽、船型开关和状态灯。调用方通过 `clicked` 发出意图，通过 `setChecked` 回读实际状态；禁用时指示灯熄灭。外观使用 `rack-rocker-*` 和 `rack-pilot-*` 主题色。`RackStyle::drawDcPlug(QPainter &, QPointF center) const` 以直流插孔中心为原点，使用 `rack-dc-*` 绘制最右端的内嵌插座、横向弯头、防折环纹与右侧渐隐线缆。`RackStyle::dcWidth` 为标题栏预留插座和线缆宽度。铭牌沿用 `rack-power-*`。
+
+`ConsoleKnob` 可选动态属性 `wjn.formattedReadout` 用于显示控制器回读文本。设置 `wjn.normalizedStep` 后，按键和滚轮依据归一化步长调整。未指定时沿用已有格式与步长。用 `setValue` 更新显示不触发 `onChanged`。
+
+机架内的经典调音台使用 `ConsoleFader`，将 `wjn.hideMeterScale` 设为 `true` 会省略电平刻度并保留推子数值、峰值保持和各声道表。未设置时仍绘制完整刻度。
+
+### SplitterPanel
+
+`UI::Controls::SplitterPanel` 是音频及 MIDI 分线器共用的独立面板。Read 返回当前配置，Change 提交新配置并返回结果，Meter 依端口描述顺序返回峰值或活动状态，负值表示没有新读数。Edges 按永久端口 ID 查询连接，先列出删除的端口与跳线再提交。机架复用 configure、groupSwitch 和 drawChannel。音频多声道纵表按组排列，MIDI 使用活动灯。 分支开关 `groupSwitch` 返回可选中的 `IconActionButton *`，以自绘电源符号和组号呈现。点击时提交一次，拒绝后回滚状态。调用 `setChecked` 仅更新电源图标、提示和可访问说明，不回写节点。
+
+`AudioAnalysisWidget` 的多个可见窗口共享同一 AnalysisCapture 的界面侧分析历史和读游标，各自按全局帧率绘制。响度沿用现有快照。不要创建第二个音频采集节点或在窗口内独立消费实时队列。
+
+### 机架快捷入口与节点图
+
+`TrayController::setQuickAccessRackMenu(QMenu *)` 把接线盘拥有的原生机架菜单绑定到当前和随后创建的快捷栏。传入空指针或销毁菜单会撤销绑定。标题、可访问名称与菜单语言同步。机架按钮跟随菜单动作可见性，在没有机架时隐藏。VST 和系统设备按钮仅在有可用条目时显示。菜单在显示时重新读取工程机柜，依据 context 定位，显式新窗口保留独立滚动位置。
+
+接线盘使用现有 TabField 保存画布，隐藏页签，用 ActionButton 和原生子菜单显示单行的 `主图/父机架/子机架` 面包屑。路径按 context 构造，不能按显示名称或斜线切分。机架「节点图」恢复同一接线盘窗口并切到目标画布。定位节点时额外选中并滚到该节点，当前画布负责搜索、缩放与属性。
+
+纯文本 `ActionButton` 设为 `setFlat(true)` 时省去底板和边框，保留主题文字、选中色及焦点下划线。默认模式和带图标的按钮沿用已有绘制。
+
+为机架中的示波器、声谱图、极坐标能量、柱状频谱、曲线频谱和响度表组设置 `wjn.rackDisplay = true`，使用统一彩屏底色、边框及网格。分析数据和线条配色与原控件共用。独立控制面板不设置该属性。
+
+在机架上显示响度表组时，给 `AudioAnalysisWidget` 设置 `wjn.inlineLoudness = true`。LCD 使用同一份 `MeterSnapshot`、节点勾选的指标和响度预设。屏幕顶部保留预设名和小号参考值，彩色电平条、数值和单位在屏内按宽度排版。控制面板的数字或条形、行列和方向只影响控制面板。机架外壳与 LCD 的颜色使用 `RackStyle` 的 `rack-lcd-*`，指标颜色沿用表桥各数据系列的主题色。
+
+全局设置在 `Controls::GroupPanel` 上设置 `wjn.insetGroupTitle = true`，使标题和标签共享分组面板底色。其他调用方默认保留跨边框标题。

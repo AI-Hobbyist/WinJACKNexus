@@ -5,7 +5,7 @@
   "language": "en-US",
   "domains": {
     "signalSwitch.spectrogram-stereo": {
-      "name": "Spectrogram stereo",
+      "name": "Spectrogram Stereo",
       "analysisCombined": "Combined",
       "analysisSeparate": "Per channel",
       "analysisLinear": "Linear frequency",

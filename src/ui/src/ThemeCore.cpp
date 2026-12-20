@@ -17,6 +17,8 @@ namespace WinJACKNexus::UI
 {
 namespace
 {
+#include "ControlTheme.inc"
+
 bool fail(QString *error, const QString &text)
 {
     if (error)
@@ -638,7 +640,15 @@ struct ThemeCore::State
 };
 ThemeCore::ThemeCore(QObject *parent) : QObject(parent)
 {
-    if (ThemeRegistry::builtIn(&baseRegistry_, &initializationError_))
+    const auto &controls = controlTheme();
+    if (!controls.descriptor)
+    {
+        initializationError_ = controls.error;
+        return;
+    }
+    ThemeRegistry base;
+    if (ThemeRegistry::builtIn(&base, &initializationError_) &&
+        base.withTokens(controls.descriptor->tokens, &baseRegistry_, &initializationError_))
     {
         registry_ = baseRegistry_;
         if (ThemePackage::loadDefaultFromLibrary(&defaultTheme_, &initializationError_))

@@ -41,6 +41,49 @@ class QMimeData;
 namespace WinJACKNexus::UI::Controls
 {
 inline constexpr int sidebarControlHeight = 28;
+
+// Set an individual component or an entire widget subtree. A child may opt
+// back into the digital finish without changing its siblings.
+enum class Appearance
+{
+    inherit,
+    digital,
+    hardware
+};
+enum class MeterDisplay
+{
+    inherit,
+    continuous,
+    segmented
+};
+WINJACK_UI_API void setAppearance(QWidget *widget, Appearance appearance);
+WINJACK_UI_API Appearance appearance(const QWidget *widget);
+WINJACK_UI_API void setMeterDisplay(QWidget *widget, MeterDisplay display);
+WINJACK_UI_API MeterDisplay meterDisplay(const QWidget *widget);
+
+// Use when a shared painter draws into a cached layer rather than a QWidget.
+// The binding applies only to this painter and is restored at the end of scope.
+class WINJACK_UI_API PaintAppearance final
+{
+  public:
+    PaintAppearance(QPainter &painter, const QWidget *owner);
+    PaintAppearance(QPainter &painter, Appearance appearance, MeterDisplay display = MeterDisplay::inherit);
+    ~PaintAppearance();
+    PaintAppearance(const PaintAppearance &) = delete;
+    PaintAppearance &operator=(const PaintAppearance &) = delete;
+    static Appearance appearanceFor(const QPainter &painter);
+    static MeterDisplay meterDisplayFor(const QPainter &painter);
+
+  private:
+    const QPainter *painter_;
+    const PaintAppearance *previous_;
+    Appearance appearance_;
+    MeterDisplay display_;
+};
+
+// A glass inset for shared readouts that supply their own data rendering.
+WINJACK_UI_API void drawDisplayFinish(QPainter &painter, const QRectF &bounds, qreal radius = 0);
+
 /* Shared palette entry for native effect controls. Each module may override
    individual colors while retaining the same control shapes and spacing. */
 struct WINJACK_UI_API Palette
@@ -343,7 +386,7 @@ class WINJACK_UI_API DialogButtonBar final : public QDialogButtonBox
     bool event(QEvent *event) override;
 };
 
-class WINJACK_UI_API IconActionButton final : public QToolButton
+class WINJACK_UI_API IconActionButton : public QToolButton
 {
     Q_OBJECT
     Q_PROPERTY(QColor accentColor MEMBER accentColor_)
@@ -361,6 +404,30 @@ class WINJACK_UI_API IconActionButton final : public QToolButton
     QColor surfaceColor_{"#263437"};
     QColor borderColor_{"#3b4d4d"};
     QColor textColor_{"#e7f0ec"};
+};
+
+struct WINJACK_UI_API PowerButtonStyle
+{
+    QColor surface, border, active, inactive, text;
+};
+
+// Painted views and widget-based panels share the same power glyph and surface.
+WINJACK_UI_API void drawPowerButton(QPainter &painter, const QRectF &bounds, bool on,
+                                    const PowerButtonStyle &style);
+class WINJACK_UI_API PowerButton final : public IconActionButton
+{
+    Q_OBJECT
+  public:
+    explicit PowerButton(const PowerButtonStyle &style, QWidget *parent = nullptr);
+    void setPowerStyle(const PowerButtonStyle &style);
+
+  protected:
+    void checkStateSet() override;
+    void nextCheckState() override;
+
+  private:
+    void syncIcon();
+    QIcon onIcon_, offIcon_;
 };
 
 class WINJACK_UI_API ZoomControl final : public QWidget

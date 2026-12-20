@@ -16,6 +16,7 @@
 #pragma once
 
 #include <mod_patchbay/Export.hpp>
+#include <mod_patchbay/RackLayout.hpp>
 #include <WinJACKNexus/Patchbay/Core/Snapshot.hpp>
 
 namespace WinJACKNexus::Audio
@@ -47,6 +48,7 @@ struct PatchbayProjectModule final
     std::string clientId;
     std::string settingsJson;
     std::string contextId = "main";
+    std::vector<WinJACKNexus::Patchbay::Core::PortInfo> ports;
 };
 
 struct PatchbayModuleCopyInfo final
@@ -54,6 +56,7 @@ struct PatchbayModuleCopyInfo final
     QString modulePath;
     std::uint32_t index = 0;
     QString settingsJson;
+    WinJACKNexus::Patchbay::Rack::DeviceLayout rackLayout;
 };
 
 struct PatchbaySceneContext final
@@ -106,6 +109,7 @@ class MOD_PATCHBAY_API PatchbayCanvas final : public QGraphicsView
     void setClientColorOverride(const std::string &clientId, const QColor &color);
     const WinJACKNexus::Patchbay::Core::Snapshot &snapshot() const noexcept;
     const PatchbaySceneContext &sceneContext() const noexcept;
+    std::string nextSubGraphId() const;
     std::string addSubGraph(const QString &name, const QPointF &position);
     bool isSubGraphNode(const std::string &clientId) const noexcept;
     QString subGraphName(const std::string &clientId) const;
@@ -118,7 +122,26 @@ class MOD_PATCHBAY_API PatchbayCanvas final : public QGraphicsView
     const std::vector<WinJACKNexus::Patchbay::Core::ConnectionInfo> &logicalConnections()
         const noexcept;
     std::vector<WinJACKNexus::Patchbay::Core::ConnectionInfo> savedLogicalConnections() const;
+    std::vector<WinJACKNexus::Patchbay::Core::ConnectionInfo> projectConnections() const;
+    void setOfflineNodeHandler(std::function<void(const std::string &, bool)> handler)
+    {
+        offlineNodeHandler_ = std::move(handler);
+    }
+    static qreal offlineNodeOpacity();
+    void offlineNodeAction(const std::string &id, bool remove);
+    void forgetRemovedClient(const std::string &id);
+    void forgetRemovedPorts(const std::unordered_set<std::string> &ports);
     void setNodeAddMenuHandler(std::function<void(QMenu &, const QPointF &)> handler);
+    void populateDeviceMenu(QMenu &menu) const;
+    void setSubGraphDeviceMenu(std::function<void(QMenu &, const std::string &)> handler)
+    {
+        subGraphDeviceMenu_ = std::move(handler);
+    }
+    using RackFileHandler = std::function<void(const std::string &, const QPointF &, bool)>;
+    void setRackFileHandler(RackFileHandler handler)
+    {
+        rackFileHandler_ = std::move(handler);
+    }
     void restoreSubGraphNodes(std::vector<PatchbaySubGraphInfo> nodes);
     bool restoreInterfaceNodes(std::vector<PatchbayInterfaceInfo> nodes);
     bool restoreLogicalConnections(
@@ -133,6 +156,34 @@ class MOD_PATCHBAY_API PatchbayCanvas final : public QGraphicsView
     bool loadProject(const QString &filePath, std::vector<PatchbayProjectModule> &modules);
     bool loadProject(const QString &filePath, std::vector<PatchbayProjectModule> &modules,
                      std::vector<PatchbaySubGraphProject> &subGraphs);
+    WinJACKNexus::Patchbay::Rack::Layout &rackLayout() noexcept
+    {
+        return rackLayout_;
+    }
+    std::uint64_t rackGeneration() const noexcept
+    {
+        return rackGeneration_;
+    }
+    std::uint64_t rackRevision() const noexcept
+    {
+        return rackRevision_;
+    }
+    const QJsonObject &migrationReport() const noexcept
+    {
+        return migrationReport_;
+    }
+    const QString &migrationSource() const noexcept
+    {
+        return migrationSource_;
+    }
+    const QString &migrationError() const noexcept
+    {
+        return migrationError_;
+    }
+    void invalidateRack() noexcept
+    {
+        ++rackRevision_;
+    }
     QJsonObject meterbridgeProjectState() const;
     QString controlDeckProjectState() const { return controlDeckProjectState_; }
     bool restoreJackConnections(WinJACKNexus::Audio::JackClient &client);
@@ -145,12 +196,30 @@ class MOD_PATCHBAY_API PatchbayCanvas final : public QGraphicsView
     std::string selectedNodeId() const;
     void selectNode(const std::string &clientId);
     void setSearchQuery(const QString &query);
+    void refreshInspector()
+    {
+        notifySelection();
+    }
     void setNodeSelectionHandler(std::function<void(const std::string &)> handler);
     void setConnectionConnectHandler(
         std::function<bool(const std::string &, const std::string &)> handler);
     void setConnectionDisconnectHandler(
         std::function<bool(const std::string &, const std::string &)> handler);
+    bool canConnectPorts(const std::string &source, const std::string &destination) const;
+    bool editConnection(std::string source, std::string destination, bool connect, bool record = true);
+    void setConnectionValidator(std::function<bool(const std::string &, const std::string &)> validator)
+    {
+        connectionValidator_ = std::move(validator);
+    }
+    void setCableUndoHandler(std::function<bool(bool)> handler)
+    {
+        cableUndo_ = std::move(handler);
+    }
     void setSubGraphNodeDoubleClickHandler(std::function<void(const std::string &)> handler);
+    void setRackOpenHandler(std::function<void(const std::string &)> handler)
+    {
+        rackOpenHandler_ = std::move(handler);
+    }
     void setSubGraphNodeRenamedHandler(
         std::function<void(const std::string &, const QString &)> handler);
     void setSubGraphNodeAddedHandler(
@@ -190,6 +259,7 @@ class MOD_PATCHBAY_API PatchbayCanvas final : public QGraphicsView
 
   Q_SIGNALS:
     void zoomChanged(qreal factor);
+    void connectionEdited(const QString &source, const QString &destination, bool connected);
 
   protected:
     void drawBackground(QPainter *painter, const QRectF &rect) override;
@@ -237,6 +307,12 @@ class MOD_PATCHBAY_API PatchbayCanvas final : public QGraphicsView
     WinJACKNexus::Patchbay::Core::Snapshot renderedSnapshot_;
     PatchbaySceneContext sceneContext_;
     QString controlDeckProjectState_;
+    WinJACKNexus::Patchbay::Rack::Layout rackLayout_;
+    QJsonObject migrationReport_;
+    QString migrationSource_;
+    QString migrationError_;
+    std::uint64_t rackGeneration_ = 1;
+    std::uint64_t rackRevision_ = 1;
     std::vector<PatchbaySubGraphInfo> subGraphNodes_;
     std::vector<PatchbayInterfaceInfo> interfaceNodes_;
     std::unordered_set<std::string> visibleModuleClientIds_;
@@ -255,9 +331,13 @@ class MOD_PATCHBAY_API PatchbayCanvas final : public QGraphicsView
     QGraphicsPathItem *portDragPreview_ = nullptr;
     QGraphicsPathItem *draggedConnectionLine_ = nullptr;
     std::function<void(const std::string &)> nodeSelectionHandler_;
+    bool editingCable_{};
+    std::function<bool(bool)> cableUndo_;
+    std::function<bool(const std::string &, const std::string &)> connectionValidator_;
     std::function<bool(const std::string &, const std::string &)> connectionConnectHandler_;
     std::function<bool(const std::string &, const std::string &)> connectionDisconnectHandler_;
     std::function<void(const std::string &)> subGraphNodeDoubleClickHandler_;
+    std::function<void(const std::string &)> rackOpenHandler_;
     std::function<void(const std::string &, const QString &)> subGraphNodeRenamedHandler_;
     std::function<void(const std::string &, const QString &)> subGraphNodeAddedHandler_;
     std::function<bool(const std::string &)> subGraphNodeRemovedHandler_;
@@ -266,6 +346,7 @@ class MOD_PATCHBAY_API PatchbayCanvas final : public QGraphicsView
     std::function<bool(const std::string &)> interfaceNodeRemovedHandler_;
     std::function<bool(const QString &, const QPointF &)> interfaceNodeDropHandler_;
     std::function<bool(const QString &, const QPointF &)> subGraphNodeDropHandler_;
+    std::function<void(const std::string &, bool)> offlineNodeHandler_;
     std::function<bool(const std::string &)> isModuleNode_;
     std::function<bool(const std::string &)> excludeBoxSelection_;
     std::function<std::optional<PatchbayModuleCopyInfo>(const std::string &)> inspectModuleNode_;
@@ -292,6 +373,8 @@ class MOD_PATCHBAY_API PatchbayCanvas final : public QGraphicsView
     std::function<bool(const QString &, std::uint32_t, const QString &, const QPointF &)>
         vstNodeDropHandler_;
     std::function<void(QMenu &, const QPointF &)> nodeAddMenuHandler_;
+    std::function<void(QMenu &, const std::string &)> subGraphDeviceMenu_;
+    RackFileHandler rackFileHandler_;
     QString copiedSubGraphName_;
     QString copiedInterfaceType_;
     QPoint panOrigin_;

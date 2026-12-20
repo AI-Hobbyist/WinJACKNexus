@@ -42,6 +42,7 @@
 #include <QWidget>
 
 #include <Windows.h>
+#include <Psapi.h>
 
 #include <WinJACKNexus/Common/VstBlockIpc.hpp>
 #include <cmath>
@@ -307,6 +308,7 @@ class VstHostNode final : public WinJACKNexus::Node::INode {
 public:
   explicit VstHostNode(uint32_t mode = WJN_NODE_MODE_JACK) : mode_(mode) {}
 #include "VirtualNode.inc"
+#include "RackRequest.inc"
   ~VstHostNode() override
   {
       shutdown();
@@ -680,6 +682,8 @@ private:
         process_.reset();
         const auto instance = nextInstance_.fetch_add(1, std::memory_order_relaxed);
         pipeName_ = QStringLiteral("WinJACKNexus.VST.%1.%2").arg(QCoreApplication::applicationPid()).arg(instance);
+        rackCapable_ = false;
+        rackSequence_ = 0;
         process_ = std::make_unique<QProcess>();
         WinJACKNexus::Common::configureChildProcessPriority(*process_);
         process_->setProgram(executable_);
@@ -906,6 +910,9 @@ private:
     QString path_;
     QString clientName_;
     QString pipeName_;
+    bool rackCapable_{};
+    quint64 rackSequence_{};
+    QByteArray rackReply_;
     Text status_ { vstText("status.notStarted", "Not started.") };
     QString instanceId_ { QUuid::createUuid().toString(QUuid::WithoutBraces) };
     QString internalPlugin_;
@@ -1117,6 +1124,12 @@ QWidget* wjn_create_settings_widget(WinJACKNexus::Node::INode* node, QWidget* pa
 void wjn_destroy_settings_widget(WinJACKNexus::Node::INode*, QWidget* widget)
 {
     delete widget;
+}
+
+extern "C" WINJACK_NODE_API const char *wjn_rack_request(WinJACKNexus::Node::INode *node, const char *request)
+{
+    auto *vstNode = dynamic_cast<VstHostNode *>(node);
+    return vstNode ? vstNode->rackRequest(request) : "{}";
 }
 
 const char* wjn_get_node_settings_json(WinJACKNexus::Node::INode* node)

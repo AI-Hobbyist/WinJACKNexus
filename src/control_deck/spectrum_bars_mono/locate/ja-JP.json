@@ -5,7 +5,7 @@
   "language": "ja-JP",
   "domains": {
     "signalSwitch.spectrum-bars-mono": {
-      "name": "スペクトル棒グラフ mono",
+      "name": "スペクトル棒グラフ モノラル",
       "analysisCombined": "総合表示",
       "analysisSeparate": "チャンネル別",
       "analysisLinear": "線形周波数",

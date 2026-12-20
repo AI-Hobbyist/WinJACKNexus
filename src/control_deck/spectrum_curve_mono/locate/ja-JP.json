@@ -5,7 +5,7 @@
   "language": "ja-JP",
   "domains": {
     "signalSwitch.spectrum-curve-mono": {
-      "name": "スペクトル曲線 mono",
+      "name": "スペクトル曲線 モノラル",
       "analysisCombined": "総合表示",
       "analysisSeparate": "チャンネル別",
       "analysisLinear": "線形周波数",

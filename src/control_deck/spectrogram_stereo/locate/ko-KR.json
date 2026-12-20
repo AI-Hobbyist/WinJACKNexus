@@ -5,7 +5,7 @@
   "language": "ko-KR",
   "domains": {
     "signalSwitch.spectrogram-stereo": {
-      "name": "스펙트로그램 stereo",
+      "name": "스펙트로그램 스테레오",
       "analysisCombined": "통합 모드",
       "analysisSeparate": "채널별 모드",
       "analysisLinear": "선형 주파수",

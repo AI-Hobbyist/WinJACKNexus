@@ -13,6 +13,7 @@
  *
  * SPDX-License-Identifier: AGPL-3.0-only
  */
+#include <WinJACKNexus/UI/Controls.hpp>
 #include <WinJACKNexus/UI/MetricReadout.hpp>
 #include <WinJACKNexus/UI/ApplicationSettings.hpp>
 
@@ -200,6 +201,7 @@ void MetricReadout::paintEvent(QPaintEvent *)
         painter.setPen(QPen(border, 1.0));
         painter.setBrush(panelBackground);
         painter.drawRoundedRect(bounds, 4.0, 4.0);
+    Controls::drawDisplayFinish(painter, bounds, 4.0);
         const QRectF labelBand(bounds.left() + 1.0, bounds.top() + 1.0,
                                std::max(1.0, bounds.width() - 2.0),
                                std::min(24.0, std::max(1.0, bounds.height() - 2.0)));

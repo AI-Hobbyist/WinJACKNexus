@@ -516,9 +516,8 @@ bool DigitalMixerProcessor::process(std::span<const float *const> inputs,
         preparePost(strip);
         advanceRamp(strip.currentInputGain, strip.inputGain, strip.inputRampRemaining, frames);
         advanceRamp(strip.currentFaderGain, strip.faderGain, strip.faderRampRemaining, frames);
-        levels_[strip.levelIndex].inputPeak =
-            *std::max_element(levels_[strip.levelIndex].channelInputPeaks.begin(),
-                              levels_[strip.levelIndex].channelInputPeaks.begin() + strip.channels);
+        levels_[strip.levelIndex].inputPeak = MixerLevelSnapshot::combinedPeak(
+            std::span(levels_[strip.levelIndex].channelInputPeaks).first(strip.channels));
         levels_[strip.levelIndex].postPeak = peak(strip.post, strip.channels, maxFrames_, frames);
         for (std::size_t channel = 0; channel < strip.channels; ++channel)
         {
@@ -549,9 +548,8 @@ bool DigitalMixerProcessor::process(std::span<const float *const> inputs,
                     std::copy_n(strip.post.data() + channel * maxFrames_, frames, output);
         advanceRamp(strip.currentInputGain, strip.inputGain, strip.inputRampRemaining, frames);
         advanceRamp(strip.currentFaderGain, strip.faderGain, strip.faderRampRemaining, frames);
-        levels_[strip.levelIndex].inputPeak =
-            *std::max_element(levels_[strip.levelIndex].channelInputPeaks.begin(),
-                              levels_[strip.levelIndex].channelInputPeaks.begin() + strip.channels);
+        levels_[strip.levelIndex].inputPeak = MixerLevelSnapshot::combinedPeak(
+            std::span(levels_[strip.levelIndex].channelInputPeaks).first(strip.channels));
         levels_[strip.levelIndex].postPeak = peak(strip.post, strip.channels, maxFrames_, frames);
         for (std::size_t channel = 0; channel < strip.channels; ++channel)
         {

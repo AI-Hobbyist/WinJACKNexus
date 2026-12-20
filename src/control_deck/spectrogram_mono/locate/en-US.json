@@ -5,7 +5,7 @@
   "language": "en-US",
   "domains": {
     "signalSwitch.spectrogram-mono": {
-      "name": "Spectrogram mono",
+      "name": "Spectrogram Mono",
       "analysisCombined": "Combined",
       "analysisSeparate": "Per channel",
       "analysisLinear": "Linear frequency",

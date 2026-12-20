@@ -1,6 +1,10 @@
 #include <WinJACKNexus/Common/StandardChannelNames.hpp>
 #include <WinJACKNexus/Common/VstBlockIpc.hpp>
 #include <cmath>
+#include <cstring>
+#include <map>
+#include <optional>
+#include <sstream>
 /*
  * This file is part of WinJACKNexus.
  *
@@ -14,6 +18,7 @@
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
+#include "pluginterfaces/vst/ivstunits.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "pluginterfaces/base/funknownimpl.h"
@@ -87,13 +92,20 @@ VstIntPtr currentVst2UniqueId = 0;
 double currentVst2SampleRate = 48000.0;
 VstIntPtr currentVst2BlockSize = 512;
 std::atomic<HWND> currentVst2EditorWindow{};
+void vst2Automated(VstInt32 index, float normalized) noexcept;
 thread_local VstTimeInfo currentVst2Time{};
 
 bool resizeClientArea(HWND window, SIZE clientSize) noexcept;
 
 VstIntPtr VSTCALLBACK vst2HostCallback(AEffect *, VstInt32 opcode, VstInt32 index, VstIntPtr value,
-                                       void *, float)
+                                       void *,
+                                       float normalized)
 {
+    if (opcode == audioMasterAutomate)
+    {
+        vst2Automated(index, normalized);
+        return 1;
+    }
     if (opcode == audioMasterVersion)
         return 2400;
     if (opcode == audioMasterCurrentId)
@@ -469,6 +481,7 @@ class FixedParameterValueQueue final : public Steinberg::Vst::IParamValueQueue
     std::array<Point, kMaxMidiEventsPerBlock> points_{};
 };
 
+template <std::size_t Capacity = kMaxMidiEventsPerBlock>
 class FixedParameterChanges final : public Steinberg::Vst::IParameterChanges
 {
   public:
@@ -533,10 +546,20 @@ class FixedParameterChanges final : public Steinberg::Vst::IParameterChanges
     }
 
     Steinberg::int32 parameterCount_{};
-    std::array<FixedParameterValueQueue, kMaxMidiEventsPerBlock> queues_{};
+    std::array<FixedParameterValueQueue, Capacity> queues_{};
 };
 
-class AudioPlugin
+#include "RackParameters.inc"
+#if WJN_ENABLE_VST2
+ParameterMailbox vst2Edits;
+void vst2Automated(VstInt32 index, float normalized) noexcept
+{
+    if (index >= 0)
+        vst2Edits.put(std::uint32_t(index), normalized);
+}
+#endif
+
+class AudioPlugin : public RackParameters
 {
   public:
     virtual ~AudioPlugin() = default;
@@ -1099,6 +1122,13 @@ class Vst3Plugin final : public AudioPlugin
                     controller_ = nullptr;
                     continue;
                 }
+                rackIdentity = "vst3:" + classInfo.ID().toString(false);
+                std::istringstream categories(classInfo.subCategoriesString());
+                for (std::string tag; std::getline(categories, tag, '|');)
+                {
+                    if (tag == "Instrument" || tag == "Synth")
+                        rackInstrument = true;
+                }
                 inputCount_ = channelCount(Steinberg::Vst::kInput);
                 outputCount_ = channelCount(Steinberg::Vst::kOutput);
                 eventInputBusCount_ = std::max<Steinberg::int32>(
@@ -1255,6 +1285,7 @@ class Vst3Plugin final : public AudioPlugin
                 processData_.processContext = &processContext_;
                 processData_.inputEvents = eventInputBusCount_ > 0 ? &inputEvents_ : nullptr;
                 processData_.inputParameterChanges = &inputParameterChanges_;
+                processData_.outputParameterChanges = &outputParameterChanges_;
                 return true;
             },
             error);
@@ -1281,8 +1312,10 @@ class Vst3Plugin final : public AudioPlugin
         mapAudioBuffers(Steinberg::Vst::kOutput, outputs);
         inputEvents_.clear();
         inputParameterChanges_.clearQueue();
+        enqueueEdits();
         appendMidiEvents(midiEvents, midiEventCount);
         processor_->process(processData_);
+        collectOutput();
         processedSamples_ += static_cast<Steinberg::uint64>(frames);
     }
 
@@ -1423,17 +1456,26 @@ class Vst3Plugin final : public AudioPlugin
             error);
     }
 
+#include "Vst3Parameters.inc"
   private:
     class ComponentHandler final : public Steinberg::Vst::IComponentHandler
     {
       public:
+        explicit ComponentHandler(Vst3Plugin &plugin) : plugin_(plugin) {}
         Steinberg::tresult PLUGIN_API beginEdit(Steinberg::Vst::ParamID) override
         {
             return Steinberg::kResultOk;
         }
-        Steinberg::tresult PLUGIN_API performEdit(Steinberg::Vst::ParamID,
-                                                  Steinberg::Vst::ParamValue) override
+        Steinberg::tresult PLUGIN_API performEdit(Steinberg::Vst::ParamID id,
+                                                  Steinberg::Vst::ParamValue value) override
         {
+            if (!std::isfinite(value))
+                return Steinberg::kInvalidArgument;
+            if (!plugin_.applying_.load(std::memory_order_relaxed))
+            {
+                plugin_.toProcessor_.put(id, value);
+                plugin_.toController_.put(id, value);
+            }
             return Steinberg::kResultOk;
         }
         Steinberg::tresult PLUGIN_API endEdit(Steinberg::Vst::ParamID) override
@@ -1442,8 +1484,10 @@ class Vst3Plugin final : public AudioPlugin
         }
         Steinberg::tresult PLUGIN_API restartComponent(Steinberg::int32) override
         {
+            ++plugin_.rackRevision;
             return Steinberg::kResultOk;
         }
+        Vst3Plugin &plugin_;
 
       private:
         Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID iid,
@@ -1780,7 +1824,7 @@ class Vst3Plugin final : public AudioPlugin
     Steinberg::IPtr<Steinberg::IPlugView> view_;
     Steinberg::Vst::HostProcessData processData_;
     Steinberg::Vst::ProcessContext processContext_;
-    ComponentHandler componentHandler_;
+    ComponentHandler componentHandler_{*this};
     Vst3EditorFrame editorFrame_;
     bool editorAttached_{};
     bool processing_{};
@@ -1792,7 +1836,7 @@ class Vst3Plugin final : public AudioPlugin
     std::vector<std::string> outputBusNames_;
     std::vector<Steinberg::Vst::ParamID> midiControllerAssignments_;
     Steinberg::Vst::EventList inputEvents_{kMaxMidiEventsPerBlock};
-    FixedParameterChanges inputParameterChanges_;
+    FixedParameterChanges<> inputParameterChanges_;
     EditorWindow editor_;
 };
 
@@ -1902,6 +1946,8 @@ class Vst2Plugin final : public AudioPlugin
         }
         effect_->dispatcher(effect_, effOpen, 0, 0, nullptr, 0.0F);
         opened_ = true;
+        const auto category = effect_->dispatcher(effect_, effGetPlugCategory, 0, 0, nullptr, 0.0F);
+        rackInstrument = (effect_->flags & effFlagsIsSynth) != 0 || category == kPlugCategSynth;
         midiInputCount_ = detectMidiInputCount();
         return true;
     }
@@ -1988,6 +2034,7 @@ class Vst2Plugin final : public AudioPlugin
         return true;
     }
 
+#include "Vst2Parameters.inc"
     std::vector<std::byte> state() const
     {
         void *data = nullptr;
@@ -2036,6 +2083,8 @@ class Vst2Plugin final : public AudioPlugin
             error = "VST2 plugin does not provide an editor";
             return false;
         }
+        if (!editor_.start(error))
+            return false;
         editorOpen_ = false;
         return editor_.open(
             L"WinJACKNexus VST2 Editor", {640, 480},
@@ -2105,11 +2154,8 @@ class Vst2Plugin final : public AudioPlugin
             return 1;
         const auto receiveMidi = queryCanDo("receiveVstMidiEvent");
         const auto receiveEvents = queryCanDo("receiveVstEvents");
-        const auto category = effect_->dispatcher(effect_, effGetPlugCategory, 0, 0, nullptr, 0.0F);
-        const auto isInstrument =
-            (effect_->flags & effFlagsIsSynth) != 0 || category == kPlugCategSynth;
         return receiveMidi == 1 || receiveEvents == 1 ||
-                       (isInstrument && receiveMidi >= 0 && receiveEvents >= 0)
+                       (rackInstrument && receiveMidi >= 0 && receiveEvents >= 0)
                    ? 1
                    : 0;
     }
@@ -2610,7 +2656,10 @@ class PipeServer final
             error = "The preset file is incomplete";
             return false;
         }
-        return plugin.setPresetState(state, error);
+        if (!plugin.setPresetState(state, error))
+            return false;
+        plugin.presetChanged();
+        return true;
     }
 
     void handleClient(HANDLE pipe)
@@ -2620,6 +2669,16 @@ class PipeServer final
         if (!ReadFile(pipe, request, sizeof(request) - 1, &bytesRead, nullptr))
             return;
         const std::string_view command(request, bytesRead);
+        if (command.rfind("rack1 ", 0) == 0)
+        {
+            // Control messages never wait for or lock the virtual process loop.
+            const auto reply = plugin_.rackRequest(command.substr(6));
+            DWORD written{};
+            WriteFile(pipe, reply.data(), static_cast<DWORD>(reply.size()), &written, nullptr);
+            FlushFileBuffers(pipe);
+            DisconnectNamedPipe(pipe);
+            return;
+        }
         std::unique_lock<std::mutex> control;
         if (virtualRuntime_)
             control = std::unique_lock<std::mutex>(virtualRuntime_->controlMutex());

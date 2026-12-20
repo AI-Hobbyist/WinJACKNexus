@@ -5,7 +5,7 @@
   "language": "zh-CN",
   "domains": {
     "signalSwitch.spectrum-curve-stereo": {
-      "name": "频谱曲线图 stereo",
+      "name": "频谱曲线图 立体声",
       "analysisCombined": "综合模式",
       "analysisSeparate": "分声道模式",
       "analysisLinear": "线性频率",

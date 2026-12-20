@@ -1,8 +1,112 @@
 # Agent 交接手册
 
-更新：2026-11-07（Asia/Seoul）。最新任务为推流队列积压停止及stream_unavailable；本节为当前状态，后文为历史。
+## 2026-12-20 · 中文 README、GitHub Wiki 与 main 合并
 
-## 当前任务：广播发送队列积压
+- **COMPLETED**　用户要求更新根目录中文 README 和 Wiki，提交推送后将 `broadcast-system` 合入 `main` 并停留在 `main`。文档基线 `45c20d57`，合并前远端 `main` 为 `7549b84d`，其文件树与共同祖先 `5bfc5c38` 一致。主仓库只改 `README.md`、`Docs/Wiki/{Rack-View,Control-Deck,Broadcast-System}.md` 和本记录。三份外语 README、应用源码及原有未跟踪素材、主题和工具目录均保留。
+- **Wiki 已推送并核对**　`WinJACKNexus.wiki.git` 的 `master` 从 `6ad9e7d` 快进至 `f42c38eeddc6a88776aea396758887507dc70d44`。新增机架页，更新首页、侧栏、操作指南和相关模块，共 16 个文件。其余 6 个文件与原版本逐字节一致。三份仓库 Wiki 源页与发布内容一致。
+- **PASS**　通过 GitHub Releases 核实 `1.0.1` 和 `WJN_Release.7z`，区分发行包与后续源码功能。`build/readme-wiki-20261220.log` 记录 23 个 Markdown 文件、23 张表、126 个 Wiki 链接、50 个仓库路径与工作流、20 个侧栏内容页、38 个控制面板节点版本、机架菜单文案和广播 JSON 核对。两仓库 `git diff --check` 通过。沙箱内 Git 读取用户全局忽略文件有权限警告，远端操作使用本机 Git 环境。
+- **交付核对**　本记录随文档提交至 `broadcast-system`。普通合并保留两支历史，提交号以 `git log -1 --format="%H %P" main` 的合并提交及第二父提交为准。用 `git ls-remote origin refs/heads/main refs/heads/broadcast-system` 比对，确认合并树与文档分支一致、当前分支为 `main`、无已跟踪改动。本次不发布新版本，不改安装目录。
+- **SKIPPED**　仅更新文档与合并已有提交，未构建或运行应用。人工页面审校已跳过（用户指令），第三方链接只检查地址格式和域名，未验证外站可用性。生命周期测试 SKIPPED (Prohibited by user policy)。无新增功能实施或部署任务。
+
+## 快捷栏空分类与设置入口 · COMPLETED
+
+broadcast-system 基于 17ec2076。本条随功能同提交，推送后用远端 HEAD 核对，交付提交号见 build/WinJACKNexus-Quick-Visibility-Overlay.manifest.json。仅本次七个文件，原有未跟踪素材和工具目录保留。
+TrayController.cpp、Library.cpp 隐藏空机架、主图 VST 和系统设备分类，托盘可用时快捷栏移除设置。同步 Docs/UI-API.md、机架计划、RackViewTests.cpp 和 RackVstChecks.inc。
+Release PASS，既有 C4273 警告。首次截图遇自动收起，测试改为先展开。Windows 实窗 PASS 29+71 项，显示 2+7 次。日志见 build/quick-hide-build2.log、quick-hide-ui2.log、quick-hide-fallback.log，截图见 build/rack-images-recovery/quick-*.png。主图有条目使用菜单数据，未验证在线音频。生命周期 SKIPPED (Prohibited by user policy)。
+MANUAL/PENDING 退出程序后覆盖 ui.dll 和 mod_patchbay.dll。未安装到生产目录。
+
+
+## 2026-12-19 · 快捷栏仅显示主图 VST
+
+- COMPLETED。broadcast-system 基于 f87b3f6，随本记录单独提交推送，提交号见 build/WinJACKNexus-Quick-VST-Overlay.manifest.json。原未跟踪资源保留。
+- Library.cpp 收集快捷栏条目时排除非 main 的 VST。同步 RackVstChecks.inc 和机架计划。Release PASS，见 build/quick-vst-build.log，保留既有 C4273 警告。Windows 实窗 PASS，build/quick-vst-ui.log 共 72 项，8 次显示。仅子图加载 VST2 和 VST3 时快捷栏显示无相关条目，机架编辑器与参数检查通过。
+- MANUAL/PENDING。离线环境不能加载主图 JACK 实例，主图与子图同时加载时的菜单待在线复核。生产目录未写入，退出后覆盖 mod_patchbay.dll。生命周期测试 SKIPPED (Prohibited by user policy)。
+
+## 2026-12-19 · 按 EXT 固定孔位与外部接线
+
+- COMPLETED。broadcast-system 基于 423a08c，随本节单独提交推送，最终提交号见 build/WinJACKNexus-Rack-External-Ports-Overlay.manifest.json。原未跟踪资源保留。
+- RackWindow、RackControls、RackRear、RackWiring、RackSession 按顶层 EXT 布局，右键空孔通过「连接到」按主图设备选择空闲兼容端口。更新 RackScaleChecks、机架计划和指南。
+- PASS。Release 见 build/rail-slots-build2.log，已有 C4273 警告保留。Windows 实窗 build/rail-slots-ui2.log 共 90 项，9 次显示，验证断线保位、空孔提示、设备分组、过滤及改接。实窗截图见 build/rack-images-recovery/graph-rails-empty.png 和 graph-rails-reconnected.png。生命周期测试 SKIPPED (Prohibited by user policy)。
+- MANUAL/PENDING。离线主图数据验证，未运行在线 JACK 或覆盖生产目录。退出后替换 mod_patchbay.dll，实际设备接线待用户复核。
+
+## 2026-12-19 · 顶层机架背板主图端口列
+
+- COMPLETED。broadcast-system 基于 15d427e，本记录随本次修改单独提交推送，交付提交号见 build/WinJACKNexus-Rack-Graph-Rails-Overlay.manifest.json。已有未跟踪资源保留。
+- RackControls、RackWindow 按组为主图已连接对端分配左右列，高度不足向外接续。RackDrawing、RackRear、RackLeads、RackWiring 复用插孔、线缆和断线交互。同步计划、指南、RackScaleChecks.inc 和 RackViewTests.cpp。未改变工程或音频处理。
+- PASS。Release 见 build/rack-rails-build2.log，原有 C4273 警告保留。Windows 实窗 build/rack-rails-ui.log 59 项，build/rack-rails-group.log 60 项。截图 build/rack-images-recovery/graph-rails.png 和 graph-rails-short.png。生命周期测试 SKIPPED (Prohibited by user policy)。
+- MANUAL/PENDING。实窗使用离线主图端口数据，未接入生产 JACK，未单独实测列头跳转和旋转。生产目录未修改。退出应用后覆盖 mod_patchbay.dll。
+
+## 2026-12-19 · 顶层机架同名接口
+
+- COMPLETED。broadcast-system 基于 335c1de，随本记录提交并推送，最终提交号见 build/WinJACKNexus-Rack-Boundary-Names-Overlay.manifest.json。保留已有未跟踪资源。
+- Library.cpp 对 JACK 注册与重命名做短名去重，恢复时沿用已存编号，撤销删除使用原注册名。显示名和稳定 ID 不变。更新 RackMigrationChecks.inc、RackViewTests.cpp、机架计划。
+- PASS。build/boundary-names-build.log 为 Release 编译，原有 C4273 警告保留。build/boundary-names-ui.log 为 Windows 实窗 --boundary-names，system.wjnproj 临时副本通过工程读取，22 个接口中 2 个需编号，读取子图接线 22 条，共 89 项检查。截图 build/rack-images-recovery/boundary-project.png。
+- MANUAL/PENDING。未连接 JACK，未验证在线端口注册、插件或音频链路。实际报错与同名冲突的因果关系待在线复核。用户原工程和生产目录未写入。退出程序后覆盖 mod_patchbay.dll，打开原工程复核。生命周期测试 SKIPPED (Prohibited by user policy)。
+
+## 2026-12-19 · 机架端口提示简化
+
+- COMPLETED。broadcast-system 基于 1c21185，随本节单独提交推送，提交号由 build/WinJACKNexus-Rack-Port-Names-Overlay.manifest.json 记录。仅涉及 RackWiring.inc、RackScaleChecks.inc、RackVstChecks.inc、计划和指南及本记录，保留其他未跟踪文件。
+- 端口、编号、远端标记和 I/O 表头提示只取端口名，空名取标签。保留线缆与操作说明。Release PASS 见 build/rack-tooltip-build.log，Windows 实窗 PASS 见 build/rack-tooltip-ui.log 80 项及 build/rack-tooltip-meter.log 65 项。远端标记未单独实测。生命周期测试 SKIPPED (Prohibited by user policy)。
+- 生产目录未写入。下一步由用户退出后覆盖 mod_patchbay.dll，人工验收已跳过（用户指令）。
+
+## 2026-12-19 · 机柜分组、参数恢复、信号负载和节点图拖线
+
+- COMPLETED。broadcast-system 基于 32f5076，本节随本次单一交付提交，推送后以 origin/broadcast-system 和 build/WinJACKNexus-Rack-Parameter-Recovery-Overlay.manifest.json 核对提交。仅纳入本次跟踪文件，原未跟踪资源保留。
+- PatchbayCanvas 拖线淡化无关节点与连线，恢复原透明度。RackWindow、Controls、Drawing、Leads、Rear、Wiring 按子图分组，I/O 与设备独立接续，支持同组跨柜排序。RackParameters、Front 修复暂时读失败后不再尝试的问题，I/O 编号与提示同步。RackFan、RackSession 共用信号窗口估算负载。同步计划、指南及 Develop/Node 定向用例。
+- PASS。Release 见 build/graph-focus-capture-build.log。Windows 实窗见 build/rack-recovery-ui2.log 66 项、rack-group-io-ui.log 60 项、rack-group-supply2.log 87 项、graph-focus-ui2.log 38 项。实窗图片位于 build/rack-images-recovery。原有头文件 C4273 警告保留。生命周期测试 SKIPPED (Prohibited by user policy)。
+- MANUAL/PENDING。未在用户第三方插件和实际 JACK 工程中复核。测试插件使用真实编辑器，控制读失败通过定向注入验证。生产目录未修改。交付后退出应用，覆盖 mod_patchbay.dll，再用原插件检查参数。
+
+## 2026-12-19 · 语言增量包纠正
+
+- COMPLETED。上一份本地 Offline-Device-Overlay 漏打包 ui.dll，生产目录仍是内嵌清单 12，外部语言目录已更新至 13。旧包停用。broadcast-system 本地及远端均为 32f5076，配套源码和编译产物已包含新版内嵌资源，错误仅在本地打包清单，无源码回滚或新推送。本次仅本地更新交接记录，原未跟踪文件保留。
+- PASS。配套 Release ui.dll 读取生产目录的四语语言文件，Windows 实窗 360 项见 build/host13-languages.log。build/host13-package.log 已核对安装基线、x64、CRC 和 SHA-256。已安装旧包时只需 WinJACKNexus-Language-13-Fix.zip，未安装时改用 WinJACKNexus-Offline-Device-Overlay-v2.zip。后续语言版本或必需键变动须一并打包内嵌清单和英文目录所在的 ui.dll。
+- 生产目录未写入，运行中实例未中断。退出后覆盖并启动待用户操作。生命周期测试 SKIPPED (Prohibited by user policy)。
+
+## 2026-12-19 · 离线设备与已删除模块接线清理
+
+- COMPLETED。分支 broadcast-system，基线 98f9073。变更涉及 PatchbayCanvas、Library、RackSession、RackWindow、RackControls、RackDrawing、RackFront、RackRear、RackLeads、四语目录及清单、RackMigrationChecks、RackViewTests、机架指南和计划。原有未跟踪项保留。
+- Release 定向编译通过（build/offline-device-build2.log）。Windows 实窗 --monitor-orphan 71 项通过（build/offline-monitor-ui2.log），原工程临时副本清除 16 条失效分线器接线并逐条保留其余 54 条，临时补入 8 个监听测试输入后完成拖接、断开和重接。--offline-device 43 项通过（build/offline-device-ui2.log），验证离线虚线、重新检测失败保留、机架删除和已连接模块删除。初测遇到离线节点遮挡在线插孔及测试点击线缆菜单，调整层级、提示位置和测试落点后复测通过。在线 JACK 和实际设备恢复未验证。生命周期测试 SKIPPED (Prohibited by user policy)。
+- 记录时待单提交、推送并核对远端。打包目标 build/WinJACKNexus-Offline-Device-Overlay.zip（mod_patchbay.dll 和 locate 目录 5 个文件），清单记录提交，校验见 build/offline-device-package.log。未写入生产目录和用户工程。安装后重新打开原工程，确认监听设备已在线并重接，正常保存清除残留。旧文件仅对能识别的失效内置分线器自动清除，其他离线设备手动删除。保留原有 C4273 警告。
+
+## 2026-12-19 · 分线器端口顺序与背板编号
+
+- COMPLETED。broadcast-system 基线 77ff5b7。修改接线盘 Library、RackSession、RackWindow、RackRear、RackWiring，RackViewTests 与 RackScaleChecks，机架计划和指南。仅修改显示顺序、编号和悬停信息。
+- Release 定向编译通过（build/rack-numbered-build.log）。模拟保留立体声端口后追加 7.1 声道的快照，校验分配、汇合两种排序和 ID。Windows 实窗验证数字和插孔提示，79 项通过（build/rack-numbered-ui.log）。200% 缩放下覆盖接续面板和 49 个 MIDI 插孔，88 项通过（build/rack-numbered-scale-ui.log）。未接入现场 JACK。生命周期测试 SKIPPED (Prohibited by user policy)。
+- 记录时待提交上述文件、推送并核对远端，随后生成 WinJACKNexus-Port-Order-Overlay.zip，仅替换 mod_patchbay.dll。原有未跟踪文件保留，生产目录和工程未修改。
+
+## 2026-12-19 · MONITOR 主图重新接线
+
+- **COMPLETED**　分支 `broadcast-system` 基线 `7217e70`。按确认备份测试工程，移除 8 路 MONITOR 的 34 条旧接线，其余 63 条及设备参数未改。原件备份后缀为 `.before-monitor-34.bak`，文件未纳入版本库。应用中已有的旧工程勿回存覆盖清理后的文件。
+- **改动及交付**　接线盘 `Library.cpp` 不再把现场已断开的在线连接合回快照。定向用例位于 `RackMigrationChecks.inc` 和 `RackViewTests.cpp`，检查结果见计划末尾。仅本次修复单次提交推送，保留原有未跟踪项。交付包 `build/WinJACKNexus-Monitor-Reconnect-Overlay.zip` 仅替换 `mod_patchbay.dll`，包清单记录提交号和摘要，校验日志 `build/rack-monitor-package.log`。
+- **PASS**　Release 编译与 68 项离线实窗检查。在线 JACK 与生产安装未验证，生命周期 SKIPPED（Prohibited by user policy）。保留已记录的 C4273 告警。用户退出后替换 DLL，重新打开清理后的工程手动接线。
+
+## 2026-12-19 · 旧工程部分恢复与添加组件
+
+- **COMPLETED**　在 `broadcast-system` 的 `0228b66` 基线上，修改接线盘 LegacyRecovery、PatchbayCanvas、迁移提示和参数操作，更新四语、两项定向检查、用户指南及计划。合为一个修复提交推送，提交号以本节所在提交为准。保留原有未跟踪文件。
+- **PASS**　Release 及三个定向 Windows 实窗用例通过，见[开发计划末尾](WJN_RACK_VIEW_DEVELOPMENT_PLAN.md)。`build/WinJACKNexus-Rack-Partial-Recovery-Overlay.zip` 共七项，SHA-256 `5ed3179810cbe4f10f94f61c39fdf23035a1385cb48473cb67e472605ab5b547`，生产目录只读。
+- **范围**　仅处理旧工程的身份冲突，无法解析或剩余拓扑无法安全转换仍拒绝加载。截图对应原工程未提供，实际文件和安装验收 MANUAL/PENDING。生命周期 SKIPPED（Prohibited by user policy），无在线 JACK 或 offscreen 测试。已有 C4273 警告未改。部署时备份后退出并覆盖，部分恢复后查看跳过项并另存副本。
+
+## 2026-12-19 · 虚拟机架 Phase 2
+
+- **COMPLETED**　P2.1–P2.7 功能、定向验证、用户与开发文档及 Windows Release 增量包已完成。用户已验收 Phase 1，原型保留在 Penpot「新建文件 3」Page 1，修订 72。分项结果、例外及日志索引见[开发计划第 12 节](WJN_RACK_VIEW_DEVELOPMENT_PLAN.md#12-phase-2-交付核对)。
+- **范围**　`src/patchbay/mod` 的机架、子图导航、接线和工程迁移，`src/signal_splitter` 和 `src/common` 的音频与 MIDI 分线器及静音，`src/native_fx`、`src/vst`、`tools/vst_process`、`src/classic_mixer` 的参数及控制，`src/app`、`src/ui`、`src/control_deck`、`src/meter` 的公共控件与设置。另有构建清单、`locate/`、两套主题模板、`sfx/`、`Develop/` 下的定向用例与 API、仓库约束和交付文档。实际清单使用 `git diff --name-only 324708d..HEAD` 核对。
+- **PASS**　现有 build 下的 Release 运行目标和定向测试程序编译成功，VST2 保持 ON。实窗使用 Windows 平台和系统字体。旧工程信号转换、四语、机柜与节点图、面板和参数、主题、音效、CSV、独立工程均有定向记录。最终日志为 `build/rack-release-runtime.log`、`build/rack-final-signal.log`、`build/rack-release-navigation-ui.log` 和 `build/rack-release-overlay.log`。三柜实窗在 `build/rack-images-final-appearance/`，主题实窗留在 `tests/preview/rack/`。
+- **增量包**　`build/WinJACKNexus-Rack-Phase2-Release-Overlay.zip`，11,449,333 字节，SHA-256 `ddd56cdc343064446624872d2c524ac12686869874799cb09f3ac41eb0c97979`。同名 `.manifest.json` 区分 129 个替换项和 13 个新增项，附 `.zip.sha256`。ZIP 目录、CRC、逐文件摘要和内部导入符号通过。8 个个人主题只在本机副本中补充 Token，不纳入源码提交。未写入 `D:\Program Files\WinJACKNexus`，未停止应用或音频进程。
+- **验证边界**　MANUAL/PENDING 为跨应用前台切换和跨物理屏幕的 DPI 迁移。接线盘在机架上方且正确聚焦子图，桌面前台仍属其他进程。第三方 VST 只使用开发插件验证协议。在线 JACK、外部连线冲突、现场 xrun 和录放为 SKIPPED（项目限制）。生命周期、压力和长稳均 SKIPPED（Prohibited by user policy）。禁止 offscreen。安装、主观听音和主题外观人工验收已跳过（用户指令），未验证生产运行效果。
+- **后续约束**　多窗 CPU 占用、Node 和 Native Fx 翻译声明的 C4273 警告见[独立可优化项](Docs/Rack-Optimization-Notes.md)。两项均未授权。功能实施期间禁止无关优化，计划完成后仍须用户明确指定事项和范围才可处理。
+- **Git**　分支 `broadcast-system`。交接记录写入时，远端为 `324708d`，本地 34 个开发检查点至 `4a6281d`，尚未分批推送。将本记录与全部检查点合为其上的一个提交，保持文件树一致，普通快进推送后用 `git ls-remote` 核对。最终提交号见本节所在提交及交付回复。原有未跟踪的 `.claude/`、`.omc/`、两张原型图、提示文档、`midi_tools_node_ref/` 和两项 Furina 主题素材原样保留。交付压缩包、日志和截图留在本机。
+- **下一步**　无待实现的计划内功能。部署前按[操作与回退指南](WJN_RACK_VIEW_GUIDE.md)备份旧文件和原工程，正常退出后按相对路径覆盖，迁移工程另存副本。后续节点接入参照[前面板适配开发](Develop/Node/Rack-Front-Panel.md)。
+
+## 2026-12-19 · 虚拟机架 Phase 1 静态原型
+
+- **COMPLETED**　Penpot「新建文件 3」的 Page 1 已保存版本「WJN · Phase 1 静态原型 · EXT 成组直连」（保存时修订 72）。12 张静态画板覆盖 P1.1–P1.6。先查看 02 三柜背板、03 同级柜和 06 拖动分镜。07、12 说明密集端口的对应关系。用户自行打开 Penpot。
+- **设计决定**　每个嵌套子图单独占柜，全部横向排列，机柜间通过 EXT 直接连接，父柜不增加代理条。左组 EXT-IN → SEND，右组 RETURN → EXT-OUT。短箭头表示内部通道关系，真实跳线一孔一线，允许从任一端拖出。旧工程音频分叉与汇入分别用分配型和汇合型兼容。
+- **PASS**　Penpot 文件校验问题数为 0，无交互和流程。13 组端口的标签、箭头和对齐关系已核对。主接线示例中的 41 条线、82 个端点匹配，四个 EXT-OUT 插孔初稿偏移 6 像素，修正后复核无偏移。正反面各 8 个设备区对齐，两侧导轨等距连续。44 个色板值与内置主题一致，9 个本地组件位于画板 11。检查证据见 [Phase 1 记录](WJN_RACK_VIEW_PHASE1.md)。
+- **范围与日志**　仅更新 `WJN_RACK_VIEW_DEVELOPMENT_PLAN.md`、`WJN_RACK_VIEW_PHASE1.md` 和本文件。无生产代码变动，未执行应用构建、实窗或 JACK 验证，未更新 build.log。生命周期测试 SKIPPED（Prohibited by user policy）。人工验收已跳过（用户指令），不计通过。UI 操作、字体、音频、性能与工程迁移仍待实现阶段验证。
+- **Git**　源码核对基线为 `5bfc5c3`。设计文档提交 `dafa2118867e2dbc81fb9f6b40f509f0ae4e3881` 已推送至 `origin/broadcast-system`。已通过 `git ls-remote` 核实与当时本地 `broadcast-system` 一致，领先和落后均为 0。`git diff --check` 通过，交付文件无未提交改动。本条仅补记推送结果。保留工作区原有的工具目录、需求原稿、midi_tools_node_ref/ 和 Furina 主题文件。
+- **MANUAL/PENDING**　原型审阅未标为批准。用户仅授权当前静态设计。若补充设计意见，继续修改对应画板和记录。通过审阅且用户启动 Phase 2 后，才按[计划书](WJN_RACK_VIEW_DEVELOPMENT_PLAN.md)第 8 节 P2.1 开始。未发现未处理的静态检查错误。
+
+## 历史任务 · 广播发送队列积压（2026-11-07）
 
 - 用户截图源丢2048/过期288并报超队列预算停止，收听stream_unavailable。发现Worker每次唤醒仅读每流10ms，延迟调度下消费速率不足。生产Worker的离线真实网络RED（48kHz/256帧、20ms唤醒）丢43520/过期43200；未测量现场实际定时器间隔，不宣称现场必定20ms。
 - 最小修复src/bc/Service.cpp：每流每次唤醒最多10批，每批10ms，读空提前停；不变更100ms队列/时效、generation/连续性策略，不改JACK回调。新Develop/Broadcast/PumpProbe.cpp直接包含生产Worker实现，测试中设20ms，生产不加测试接口；CMake仅新增该探针目标，PumpTests.py经真实Rust/UDP/HTTP回归。

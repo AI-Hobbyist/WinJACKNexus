@@ -11,6 +11,10 @@
 #endif
 #include <WinJACKNexus/UI/Controls.hpp>
 #include <WinJACKNexus/NativeFx/I18n.hpp>
+#include <WinJACKNexus/UI/LocalizedText.hpp>
+#include <QUuid>
+#include <functional>
+#include <type_traits>
 #if WJN_FX_MODULE_INDEX == 0
 #include <WinJACKNexus/NativeFx/gate/Ui.hpp>
 #elif WJN_FX_MODULE_INDEX == 1
@@ -90,6 +94,8 @@ bool readNumber(const QJsonObject &object, const char *key, float minimum, float
     target = static_cast<float>(item.toDouble());
     return true;
 }
+
+#include "RackParameters.inc"
 
 #if WJN_FX_MODULE_INDEX == 0
 #include "../effects/gate/include/Logic.inc"
@@ -269,6 +275,11 @@ extern "C"
         if (auto *effect = dynamic_cast<ActiveNode *>(node))
             return effect->clientId();
         return "";
+    }
+    WINJACK_NODE_API const char *wjn_rack_request(WinJACKNexus::Node::INode *node, const char *json)
+    {
+        auto *effect = dynamic_cast<ActiveNode *>(node);
+        return effect && json ? effect->rackRequest(json) : nullptr;
     }
     WINJACK_NODE_API int wjn_show_node_gui(WinJACKNexus::Node::INode *node)
     {
