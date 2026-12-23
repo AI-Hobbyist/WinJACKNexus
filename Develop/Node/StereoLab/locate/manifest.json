@@ -1,0 +1,36 @@
+{
+  "formatVersion": 1,
+  "moduleId": "wjn-stereo-lab",
+  "domains": [
+    "stereoLab"
+  ],
+  "defaultLanguage": "en-US",
+  "catalogVersion": 1,
+  "languages": {
+    "en-US": "en-US.json",
+    "zh-CN": "zh-CN.json",
+    "ja-JP": "ja-JP.json",
+    "ko-KR": "ko-KR.json"
+  },
+  "requiredKeys": {
+    "stereoLab": [
+      "name",
+      "gain",
+      "width",
+      "mix",
+      "mode",
+      "invert",
+      "bypass",
+      "inputPeak",
+      "outputPeak",
+      "stereo",
+      "mono",
+      "swap",
+      "on",
+      "off",
+      "levels",
+      "signal",
+      "reset"
+    ]
+  }
+}

@@ -4,6 +4,7 @@
 #include "../../src/patchbay/mod/src/Library.cpp"
 #include <mod_patchbay/RackCable.hpp>
 #include <mod_patchbay/RackParameterModel.hpp>
+#include <mod_patchbay/ProjectStateCodec.hpp>
 #include <mod_patchbay/RackGeometry.hpp>
 #include <WinJACKNexus/UI/HostI18n.hpp>
 #include <WinJACKNexus/UI/ConsoleControls.hpp>
@@ -497,6 +498,7 @@ struct RackViewChecks
 #include "RackArchiveChecks.inc"
 #include "RackLanguageChecks.inc"
 #include "RackParameterChecks.inc"
+#include "RackStereoLabChecks.inc"
 #include "RackVstChecks.inc"
 #include "RackPanelChecks.inc"
 #include "RackAnalysisChecks.inc"
@@ -591,6 +593,8 @@ int main(int argc, char **argv)
             run.languages();
         else if (app.arguments().contains("--parameters"))
             run.parameters();
+        else if (app.arguments().contains("--stereo-lab"))
+            run.stereoLab();
         else if (app.arguments().contains("--quick-visibility"))
             run.quickVisibility();
         else if (app.arguments().contains("--rack-recovery"))

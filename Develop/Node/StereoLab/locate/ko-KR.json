@@ -1,0 +1,27 @@
+{
+  "formatVersion": 1,
+  "catalogVersion": 1,
+  "moduleId": "wjn-stereo-lab",
+  "language": "ko-KR",
+  "domains": {
+    "stereoLab": {
+      "name": "Stereo Lab · 스테레오 실험실",
+      "gain": "게인",
+      "width": "스테레오 폭",
+      "mix": "믹스",
+      "mode": "라우팅",
+      "invert": "오른쪽 극성 반전",
+      "bypass": "바이패스",
+      "inputPeak": "입력 피크",
+      "outputPeak": "출력 피크",
+      "stereo": "스테레오",
+      "mono": "모노",
+      "swap": "좌우 전환",
+      "on": "켜짐",
+      "off": "꺼짐",
+      "levels": "레벨",
+      "signal": "신호 처리",
+      "reset": "초기화"
+    }
+  }
+}

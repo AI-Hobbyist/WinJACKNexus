@@ -4,6 +4,8 @@
 
 ## 接入路径
 
+可运行示例见 [Stereo Lab](StereoLab/README.md)。[协议代码](StereoLab/Panel.cpp) 与[独立窗口、侧栏](StereoLab/Views.cpp) 使用同一个实例。可从这里开始修改控件类型和网格位置。
+
 1. 按 [Node v4](Node-API.md) 声明 `WJN_NODE_VIRT_NODE`，提供完整的虚拟处理函数表。仅支持 JACK 的节点不能通过声明布局进入子图。
 2. 导出下面的可选函数。在 `caps` 中同时返回 `protocol: 1` 和 `panelLayout: 1`。二者分别表示参数协议和布局协议。
 3. 实现 `panel.layout`、`list`、`read`、`begin`、`set`、`end`。用同一份实例参数驱动 DSP、机架、独立编辑器和侧栏。

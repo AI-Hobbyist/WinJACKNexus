@@ -1,0 +1,27 @@
+{
+  "formatVersion": 1,
+  "catalogVersion": 1,
+  "moduleId": "wjn-stereo-lab",
+  "language": "ja-JP",
+  "domains": {
+    "stereoLab": {
+      "name": "Stereo Lab · ステレオ実験室",
+      "gain": "ゲイン",
+      "width": "ステレオ幅",
+      "mix": "ミックス",
+      "mode": "ルーティング",
+      "invert": "右の極性を反転",
+      "bypass": "バイパス",
+      "inputPeak": "入力ピーク",
+      "outputPeak": "出力ピーク",
+      "stereo": "ステレオ",
+      "mono": "モノラル",
+      "swap": "左右入れ替え",
+      "on": "オン",
+      "off": "オフ",
+      "levels": "レベル",
+      "signal": "信号処理",
+      "reset": "リセット"
+    }
+  }
+}

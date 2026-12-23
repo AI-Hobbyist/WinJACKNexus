@@ -1,0 +1,27 @@
+{
+  "formatVersion": 1,
+  "catalogVersion": 1,
+  "moduleId": "wjn-stereo-lab",
+  "language": "zh-CN",
+  "domains": {
+    "stereoLab": {
+      "name": "Stereo Lab · 立体声实验室",
+      "gain": "增益",
+      "width": "立体声宽度",
+      "mix": "干湿混合",
+      "mode": "声道路由",
+      "invert": "反转右声道极性",
+      "bypass": "旁通",
+      "inputPeak": "输入峰值",
+      "outputPeak": "输出峰值",
+      "stereo": "立体声",
+      "mono": "单声道",
+      "swap": "左右互换",
+      "on": "开启",
+      "off": "关闭",
+      "levels": "电平",
+      "signal": "信号处理",
+      "reset": "恢复默认值"
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "formatVersion": 1,
+  "catalogVersion": 1,
+  "moduleId": "wjn-stereo-lab",
+  "language": "en-US",
+  "domains": {
+    "stereoLab": {
+      "name": "Stereo Lab",
+      "gain": "Gain",
+      "width": "Width",
+      "mix": "Mix",
+      "mode": "Routing",
+      "invert": "Invert R",
+      "bypass": "Bypass",
+      "inputPeak": "Input peak",
+      "outputPeak": "Output peak",
+      "stereo": "Stereo",
+      "mono": "Mono",
+      "swap": "Swap L/R",
+      "on": "On",
+      "off": "Off",
+      "levels": "Levels",
+      "signal": "Signal",
+      "reset": "Reset"
+    }
+  }
+}

@@ -5,6 +5,8 @@ are created through the same factory. The exported interface is declared in
 [`NodeApi.h`](../../src/node/include/WinJACKNexus/Node/NodeApi.h); the buildable
 [`ExampleNode.cpp`](ExampleNode.cpp) demonstrates the current contract.
 
+For a working VIRT-only stereo node with a declarative rack front panel, independent Qt editor, inspector settings, sample processing and project state, see [Stereo Lab](StereoLab/README.md).
+
 ## Discovery and lifetime
 
 | Export | Contract |

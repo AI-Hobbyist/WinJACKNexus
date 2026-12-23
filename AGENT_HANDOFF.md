@@ -1,5 +1,11 @@
 # Agent 交接手册
 
+## 2026-12-23 · Stereo Lab 节点示例
+
+- **IN_PROGRESS**。阶段一 `01008bef` 已推送并核验。阶段二随本次 `main` 提交交付 `Develop/Node/StereoLab/` 的 VIRT 双声道示例、机架布局、独立 Qt 编辑器、属性侧栏、四语资源、工程状态、CMake 目标，以及 `RackStereoLabChecks.inc`、机架测试入口和开发说明。没有改动现有 DSP 模块。
+- **PASS**。原 build 显式重配，保持 VST2 开启。首编发现 MSVC C2397，已将端口方向赋给 uint32_t，Release 构建通过。Windows 实窗 `--stereo-lab` 135 项通过，显示 5 次，系统字体 Microsoft YaHei UI。真实 DLL 正常发现，三处控件和离线虚拟图联动，实际工程文件中的设置可恢复，手动映射、窄窗口及异常输入检查通过。已查四语目录、链接、三份 x64 DLL 依赖及 14 个示例导出。日志见 `build/stereo-lab-{configure,release,release-fixed,ui,verify}.log`，截图见 `build/stereo-lab-{sidebar,rack,editor,narrow}.png`。
+- 下一步核验阶段二远端提交，在 build 中按 1.1 基线打包和校验增量替换包。原未跟踪内容保留。未连接 JACK，未安装、覆盖或停止运行中的程序。生命周期测试 SKIPPED (Prohibited by user policy)。人工安装和硬件验收已跳过（用户指令）。
+
 ## 2026-12-23 · Rack Front Panel API v1
 
 - **IN_PROGRESS**。阶段一已实现并验证，随本次提交推送至 `main`，基线 `63411c9e`。普通虚拟节点可通过 `caps.panelLayout` 和 `panel.layout` 声明多行网格，支持跨格、读写控件、只读显示和手动映射切换。原有专用设备、旧参数映射及工程格式沿用。涉及 `src/patchbay/mod` 的机架参数模型、前面板、布局、交互，`locate` 四语，`Develop/Node` 契约测试和开发指南、Native Fx 文档。
