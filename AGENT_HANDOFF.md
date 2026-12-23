@@ -1,16 +1,22 @@
 # Agent 交接手册
 
+## 2026-12-23 · Rack Front Panel API 与 Stereo Lab 增量交付
+
+- **COMPLETED**。功能提交 `01008bef`、`daf3af99` 分阶段推送到 `origin/main` 并核验。交付时仅再提交此记录，提交后通过 `git ls-remote origin refs/heads/main` 确认。已跟踪工作区无其他修改，原有未跟踪工具、素材、主题和用户原包均保留。
+- **PASS**。`build/WinJACKNexus-1.1-Rack-Front-Panel-StereoLab-x64-Overlay.zip` 为 Windows x64 Release 增量包，基于 1.1 的 `3367cf43`。替换 `ui.dll`、`mod_patchbay.dll` 和宿主语言清单及四语 JSON，新增 `nodes/stereo_lab/` 的示例 DLL、语言清单及四语 JSON。共 13 项，1,977,658 字节，SHA-256 `a13edfdcc70813aa565ff7570a4f970cdf448b40cbaaa46b59430dc18d3e4c1e`。另有示例源码、文档和实窗截图 `build/StereoLab-Node-Demo-Source.zip`。两份 ZIP 路径、CRC、逐文件 SHA-256 均通过。见 `build/stereo-lab-package.log` 和对应的 `.sha256`。
+- **本机基线**。在运行的程序版本为 1.0.1，7 个原文件的哈希与正式 1.1 不同。只读核对确认两个 DLL 匹配快捷栏覆盖包 `45c20d57`，该提交到 1.1 的 UI 和机架源码无差异。二者导出名称和序号一致，3 份新 DLL 对本机及覆盖包的命名导入可解析，语言 JSON 内容仅增加两个菜单键。附正式版 `.manifest.json` 和本机专用 `.local.manifest.json`，证据见 `build/stereo-lab-{overlay-check,installed-compatibility}.log`。不能据此推断所有 1.0.1 安装都兼容。
+- **SKIPPED**。人工安装、硬件与现场听音已跳过（用户指令），未验证本机实际覆盖启动，运行中的程序未受干预。若安装，先退出应用并备份待替换文件，再将增量包按相对路径覆盖到含 WinJACKNexus.exe 的目录，在子图 Tools 分类中添加 Stereo Lab。无剩余自动步骤。
+
 ## 2026-12-23 · Stereo Lab 节点示例
 
-- **IN_PROGRESS**。阶段一 `01008bef` 已推送并核验。阶段二随本次 `main` 提交交付 `Develop/Node/StereoLab/` 的 VIRT 双声道示例、机架布局、独立 Qt 编辑器、属性侧栏、四语资源、工程状态、CMake 目标，以及 `RackStereoLabChecks.inc`、机架测试入口和开发说明。没有改动现有 DSP 模块。
+- **COMPLETED**。阶段二 `daf3af99` 交付 `Develop/Node/StereoLab/` 的 VIRT 双声道示例、机架布局、独立 Qt 编辑器、属性侧栏、四语资源、工程状态、CMake 目标，以及 `RackStereoLabChecks.inc`、机架测试入口和开发说明。没有改动现有 DSP 模块。
 - **PASS**。原 build 显式重配，保持 VST2 开启。首编发现 MSVC C2397，已将端口方向赋给 uint32_t，Release 构建通过。Windows 实窗 `--stereo-lab` 135 项通过，显示 5 次，系统字体 Microsoft YaHei UI。真实 DLL 正常发现，三处控件和离线虚拟图联动，实际工程文件中的设置可恢复，手动映射、窄窗口及异常输入检查通过。已查四语目录、链接、三份 x64 DLL 依赖及 14 个示例导出。日志见 `build/stereo-lab-{configure,release,release-fixed,ui,verify}.log`，截图见 `build/stereo-lab-{sidebar,rack,editor,narrow}.png`。
-- 下一步核验阶段二远端提交，在 build 中按 1.1 基线打包和校验增量替换包。原未跟踪内容保留。未连接 JACK，未安装、覆盖或停止运行中的程序。生命周期测试 SKIPPED (Prohibited by user policy)。人工安装和硬件验收已跳过（用户指令）。
+- 未连接 JACK，生命周期测试 SKIPPED (Prohibited by user policy)。
 
 ## 2026-12-23 · Rack Front Panel API v1
 
-- **IN_PROGRESS**。阶段一已实现并验证，随本次提交推送至 `main`，基线 `63411c9e`。普通虚拟节点可通过 `caps.panelLayout` 和 `panel.layout` 声明多行网格，支持跨格、读写控件、只读显示和手动映射切换。原有专用设备、旧参数映射及工程格式沿用。涉及 `src/patchbay/mod` 的机架参数模型、前面板、布局、交互，`locate` 四语，`Develop/Node` 契约测试和开发指南、Native Fx 文档。
+- **COMPLETED**。阶段一 `01008bef`，基线 `63411c9e`。普通虚拟节点可通过 `caps.panelLayout` 和 `panel.layout` 声明多行网格，支持跨格、读写控件、只读显示和手动映射切换。原有专用设备、旧参数映射及工程格式沿用。涉及 `src/patchbay/mod` 的机架参数模型、前面板、布局、交互，`locate` 四语，`Develop/Node` 契约测试和开发指南、Native Fx 文档。
 - **PASS**。现有 build 内 Release `wjn_rack_view_tests` 构建通过，有既有 C4273 告警。Windows 实窗 `--parameters` 1325 项通过，显示 7 次，Microsoft YaHei UI，未连接 JACK。四语键和开发文档链接通过。日志见 `build/rack-front-api-{build,ui,docs}.log`。生命周期测试 SKIPPED (Prohibited by user policy)，人工验收已跳过（用户指令）。
-- 下一步核验阶段一远端提交，再完成可编译 Demo、实际 DLL 三处 UI 和处理验证、增量替换包。未安装或停止现有应用。保留原有未跟踪文件、主题及工具。
 
 ## 2026-12-20 · Windows x64 1.1 完整发行
 
