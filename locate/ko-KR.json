@@ -277,6 +277,8 @@
       "rack.configure": "설정",
       "rack.parameters": "모든 매개변수",
       "rack.addKnob": "구성 요소 추가",
+      "rack.nodePanel": "노드 레이아웃 사용",
+      "rack.manualPanel": "수동 매핑 사용",
       "rack.editor": "편집기 열기",
       "rack.noEditor": "편집기를 열 수 없음",
       "rack.find": "노드 그래프에서 찾기",

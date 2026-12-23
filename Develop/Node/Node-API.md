@@ -309,6 +309,8 @@ Loudness modules aggregate the entire selected layout through common Meterbridge
 
 新增或修改节点时，参阅[机架前面板适配指南](Rack-Front-Panel.md)。其中列出各类节点的默认面板、参数映射、仪表、电源、公共外观、国际化及定向验证入口。
 
+普通 VIRT 节点可按 [Rack Front Panel API v1](Rack-Front-Panel-API.md) 在协议 1 的 `caps` 中声明 `panelLayout: 1`，通过 `panel.layout` 返回网格和稳定参数 ID。未声明的节点保持原有显示。此扩展不改变 Node v4 元数据或实时处理表。
+
 节点 v4 的处理函数表不变。宿主按实例所在 DLL 可选解析 `extern "C" const char *wjn_rack_request(INode *, const char *json)`，仅在非实时控制线程调用。传入 UTF-8 JSON 对象，返回节点持有的 UTF-8 JSON 字符串，调用方在下一次请求前立即复制。缺少导出、空响应或缺少 `ok: true` 时禁止写入，保留节点图和可用的原编辑器。不同工程代次不得共用实例。VST 的协议详见 [VST 块协议](../Vst/Virtual-Processing.md)。
 
 ### 分线器的可选机架接口

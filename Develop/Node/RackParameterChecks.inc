@@ -100,8 +100,57 @@
         expect(selected, "mapping action invoked");
     }
 
+    void panelContract()
+    {
+        const QJsonObject knob{{"type", "knob"}, {"parameter", "gain"}, {"row", 0}, {"column", 0},
+                               {"columnSpan", 2}};
+        const QJsonObject readout{{"type", "value"}, {"parameter", "peak"}, {"row", 0}, {"column", 2},
+                                  {"rowSpan", 2}};
+        const auto parse = [&](QJsonObject second) {
+            return Rack::FrontPanel::parse({{"columns", 3}, {"rows", 2}, {"items", QJsonArray{knob, second}}});
+        };
+        const auto panel = parse(readout);
+        expect(panel && panel->items.size() == 2 && panel->items[1].cells == QRect(2, 0, 1, 2),
+               "panel accepts disjoint row and column spans");
+        const auto reject = [&](const QString &field, QJsonValue value) {
+            auto invalid = readout;
+            invalid.insert(field, value);
+            expect(!parse(invalid), "invalid descriptors are rejected as a unit");
+        };
+        reject("column", 1);
+        reject("row", -1);
+        reject("columnSpan", 0);
+        reject("rowSpan", 3);
+        reject("rowSpan", 1.5);
+        reject("column", 2147483647);
+        reject("type", "customWidget");
+        reject("parameter", "gain");
+        reject("parameter", "");
+        reject("label", QString(129, 'X'));
+        expect(!Rack::FrontPanel::parse({{"columns", 17}, {"rows", 2}, {"items", QJsonArray{knob}}}),
+               "reject unbounded panel geometry");
+        Rack::Parameter parameter(QJsonObject{{"id", "peak"}, {"writable", false}});
+        expect(parameter.accepts(panel->items[1]) && !parameter.accepts(panel->items[0]),
+               "read-only bindings cannot create editors");
+        parameter.writable = true;
+        parameter.steps = 1;
+        auto control = panel->items[0];
+        expect(!parameter.accepts(control), "boolean cannot bind to a knob");
+        control.type = "switch";
+        expect(parameter.accepts(control), "boolean switch binding");
+        parameter.list = true;
+        control.type = "choice";
+        expect(!parameter.accepts(control), "empty enumeration rejected");
+        parameter.choices = {"A", "B"};
+        expect(parameter.accepts(control), "exact enumeration binding");
+        parameter.bypass = true;
+        expect(!parameter.accepts(control), "power belongs to the host");
+        report("PASS front panel descriptor / spans / binding restrictions");
+    }
+
     void parameters()
     {
+        panelContract();
         root = addCabinet(main, QStringLiteral("效果器"));
         const auto context = root->sceneContext().id;
         comp = insert(root, "mod_compressor");
@@ -121,7 +170,8 @@
         showRack(context, 1420, 960);
         const auto original = session->wires();
         auto model = parameterModel(root, comp);
-        expect(model.editor && model.mappings.size() == 6 && model.total == 108 && !model.instrument,
+        expect(!model.supportsPanel && !model.panel && model.editor && model.mappings.size() == 6 &&
+                   model.total == 108 && !model.instrument,
                "six default controls in a native device");
         for (auto id : {eq, reverb})
             parameterModel(root, id);

@@ -277,6 +277,8 @@
       "rack.configure": "設定",
       "rack.parameters": "全パラメーター",
       "rack.addKnob": "コンポーネントを追加",
+      "rack.nodePanel": "ノードのレイアウトを使用",
+      "rack.manualPanel": "手動マッピングを使用",
       "rack.editor": "エディターを開く",
       "rack.noEditor": "エディターは利用できません",
       "rack.find": "ノード図で表示",

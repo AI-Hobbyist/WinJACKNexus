@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <QDebug>
+#include <mod_patchbay/RackFrontPanel.hpp>
 #include <mod_patchbay/RackSession.hpp>
 #include <mod_patchbay/RackText.hpp>
 
@@ -31,6 +33,18 @@ struct Parameter
         if (steps == 1)
             return rackText("rack.boolean", "Switch");
         return steps > 0 ? rackText("rack.stepped", "Stepped") : rackText("rack.continuous", "Continuous");
+    }
+    bool accepts(const FrontPanel::Item &item) const
+    {
+        if (item.displayOnly())
+            return true;
+        if (!writable || bypass || steps < 0)
+            return false;
+        if (item.type == "choice" || (item.type == "parameter" && list))
+            return list && steps > 0 && choices.size() == qint64(steps) + 1;
+        if (item.type == "switch")
+            return !list && steps == 1;
+        return item.type == "parameter" || (!list && steps != 1);
     }
     void update(const QJsonObject &data)
     {
@@ -71,6 +85,8 @@ struct ParameterModel
     std::vector<Parameter> entries;
     std::optional<Parameter> masterBypass;
     std::vector<Mapping> mappings;
+    bool supportsPanel{};
+    std::optional<FrontPanel> panel;
 
     QJsonObject call(QJsonObject data) const
     {
@@ -110,7 +126,12 @@ struct ParameterModel
     bool valid(const QJsonObject &reply) const
     {
         return reply.value("ok").toBool() && reply.value("generation").toString() == generation &&
-               reply.value("revision").toInt() == revision;
+               reply.value("revision").toInt(-1) == revision;
+    }
+    static bool normalized(const QJsonObject &item)
+    {
+        const double value = item.value("value").toDouble(-1);
+        return value >= 0 && value <= 1;
     }
     bool page()
     {
@@ -119,10 +140,15 @@ struct ParameterModel
         if (!valid(reply) || items.isEmpty() || entries.size() + items.size() > size_t(total))
             return false;
         for (const auto &item : items)
-            entries.emplace_back(item.toObject());
+        {
+            const auto data = item.toObject();
+            if (supportsPanel && (!normalized(data) || data.value("id").toString().isEmpty()))
+                return false;
+            entries.emplace_back(data);
+        }
         return true;
     }
-    bool load(Session *owner, const Id &graph, const Device &device)
+    bool load(Session *owner, const Id &graph, const Device &device, QJsonObject reply = {})
     {
         context = graph;
         client = device.id;
@@ -130,9 +156,13 @@ struct ParameterModel
         project = owner->generation();
         entries.clear();
         masterBypass.reset();
+        panel.reset();
+        supportsPanel = false;
         mappings = device.layout.knobs;
         available = false;
-        const auto reply = call({{"op", "caps"}});
+        generation.clear();
+        if (reply.isEmpty())
+            reply = call({{"op", "caps"}});
         if (!reply.value("ok").toBool() || reply.value("protocol").toInt() != 1)
             return false;
         plugin = reply.value("plugin").toString();
@@ -152,13 +182,57 @@ struct ParameterModel
         total = reply.value("count").toInt(-1);
         if (plugin.isEmpty() || generation.isEmpty() || total < 0 || total > 1000000)
             return false;
+        supportsPanel = reply.value("panelLayout").toInt() == 1;
+        if (supportsPanel && reply.value("revision").toInt(-1) < 0)
+            return false;
+        if (supportsPanel && !device.layout.custom)
+        {
+            const auto descriptor = call({{"op", "panel.layout"}, {"version", 1}});
+            if (!valid(descriptor) || descriptor.value("version").toInt() != 1)
+                return false;
+            panel = FrontPanel::parse(descriptor.value("layout").toObject());
+            if (panel)
+            {
+                // Do not scan an unbounded list for a misspelled ID on the GUI thread.
+                std::set<QString> pending;
+                for (const auto &item : panel->items)
+                    if (!item.parameter.isEmpty())
+                        pending.insert(item.parameter);
+                for (int pages = 0; !pending.empty() && int(entries.size()) < total && pages < 128; ++pages)
+                {
+                    const auto start = entries.size();
+                    if (!page())
+                    {
+                        panel.reset();
+                        return false;
+                    }
+                    for (auto i = start; i < entries.size(); ++i)
+                        pending.erase(entries[i].id);
+                }
+                if (!pending.empty() ||
+                    !std::all_of(panel->items.begin(), panel->items.end(), [this](const auto &item) {
+                        if (item.type == "label")
+                            return true;
+                        const auto *entry = find(item.parameter);
+                        return entry && entry->accepts(item);
+                    }))
+                    panel.reset();
+            }
+            if (panel)
+            {
+                mappings.clear();
+                for (const auto &item : panel->items)
+                    if (!item.displayOnly())
+                        mappings.push_back(pin(*find(item.parameter), item.label));
+                return available = true;
+            }
+            qWarning() << "Invalid rack panel layout or binding for" << plugin << "- using default mappings";
+        }
         // Page lazily until the first six writable controls or all stored keys
         // are resolved. The full browser continues from exactly that cursor.
         while (int(entries.size()) < total)
         {
-            if (!page())
-                return false;
-            if (device.layout.custom)
+            if (!entries.empty() && device.layout.custom)
             {
                 if (std::all_of(mappings.begin(), mappings.end(),
                                 [this](const auto &knob) { return find(knob.parameter) != nullptr; }))
@@ -167,6 +241,8 @@ struct ParameterModel
             else if (std::count_if(entries.begin(), entries.end(),
                                    [](const auto &entry) { return entry.writable && !entry.bypass; }) >= 6)
                 break;
+            if (!page())
+                return false;
         }
         if (!device.layout.custom)
         {
@@ -186,6 +262,18 @@ struct ParameterModel
         const auto items = reply.value("items").toArray();
         if (!valid(reply) || items.size() != ids.size())
             return available = false;
+        if (supportsPanel)
+        {
+            std::set<QString> expected;
+            for (const auto &id : ids)
+                expected.insert(id.toString());
+            for (const auto &item : items)
+            {
+                const auto data = item.toObject();
+                if (!normalized(data) || !expected.erase(data.value("id").toString()))
+                    return available = false;
+            }
+        }
         for (const auto &item : items)
         {
             const auto object = item.toObject();
@@ -201,6 +289,8 @@ struct ParameterModel
             return false;
         const auto reply = call({{"op", "set"}, {"id", id}, {"value", std::clamp(value, 0.0, 1.0)}});
         const auto confirmed = reply.value("item").toObject();
+        if (supportsPanel && reply.value("ok").toBool() && (!valid(reply) || !normalized(confirmed)))
+            return available = false;
         if (!reply.value("ok").toBool() || reply.value("generation").toString() != generation ||
             confirmed.value("id").toString() != id)
             return false;

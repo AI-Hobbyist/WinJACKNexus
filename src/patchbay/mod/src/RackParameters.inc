@@ -23,6 +23,15 @@ void RackWindow::Impl::displayParameter(QWidget *widget, const Parameter &parame
     }
     else if (auto *choice = qobject_cast<C::ChoiceField *>(widget))
         choice->setCurrentIndex(qRound(parameter.value * parameter.steps));
+    else if (auto *slider = qobject_cast<QSlider *>(widget))
+        slider->setValue(qRound(parameter.value * slider->maximum()));
+    else if (auto *meter = qobject_cast<QProgressBar *>(widget))
+    {
+        meter->setValue(qRound(parameter.value * meter->maximum()));
+        meter->setFormat(text);
+    }
+    else if (auto *value = qobject_cast<QLabel *>(widget))
+        value->setText(value->fontMetrics().elidedText(text, Qt::ElideRight, value->width()));
     widget->setAccessibleDescription(text);
     widget->setToolTip(parameter.name + "  /  " + text + "\nID " + parameter.id + "  " + parameter.group +
                        "  " + parameter.range);
@@ -55,7 +64,8 @@ bool RackWindow::Impl::setParameter(const Key &key, const QString &id, double va
     if (auto *parameter = model.find(id))
         for (const auto &[control, widget] : controls)
             if (control.key == key &&
-                (control.role == 51 || control.role == frontPowerRole || control.role == rearPowerRole) &&
+                (control.role == 51 || control.role == panelReadoutRole || control.role == frontPowerRole ||
+                 control.role == rearPowerRole) &&
                 widget->property("rack.parameter").toString() == id)
                 displayParameter(widget, *parameter);
     return committed;
@@ -66,6 +76,11 @@ void RackWindow::Impl::placeParameters(Strip &strip)
     const Key key = strip.key;
     auto &model = models.at(key);
     strip.instrument = model.instrument;
+    if (model.panel)
+    {
+        placePanel(strip, model);
+        return;
+    }
     const auto r = strip.rect;
     const auto count = int(model.mappings.size());
     const auto area = strip.parameterRect();
@@ -116,45 +131,7 @@ void RackWindow::Impl::placeParameters(Strip &strip)
         auto &control = controls[{key, i, 51}];
         if (!control)
         {
-            const auto id = knob.parameter;
-            if (entry && entry->list && !entry->choices.isEmpty())
-            {
-                auto *choice = new C::ChoiceField(q);
-                choice->addItems(entry->choices);
-                choice->setFixedSize(pitch - 6, 28);
-                QObject::connect(choice, &QComboBox::activated, q,
-                                 [this, key, id, steps = entry->steps](int index) {
-                                     setParameter(key, id, double(index) / steps);
-                                 });
-                control = choice;
-            }
-            else if (entry && entry->steps == 1)
-            {
-                auto *toggle = style.powerButton(q);
-                toggle->setFixedSize(Style::actionSize, Style::actionSize);
-                QObject::connect(toggle, &QToolButton::clicked, q,
-                                 [this, key, id, bypass = entry->bypass](bool state) {
-                                     if (setParameter(key, id, state != bypass ? 1 : 0))
-                                         playPowerSound(state);
-                                 });
-                control = toggle;
-            }
-            else
-            {
-                auto *dial = new C::ConsoleKnob("patchbay", {0, 1, entry ? entry->value : 0.0, 4}, false, q);
-                usePanelBackground(dial);
-                dial->setFont(style.font(Face::readout));
-                dial->setProperty("wjn.normalizedStep", entry && entry->steps ? 1.0 / entry->steps : 0.01);
-                if (entry)
-                    dial->onChanged([this, key, id](double value) { setParameter(key, id, value); });
-                else
-                {
-                    dial->setProperty("wjn.formattedReadout", QStringLiteral("—"));
-                    dial->setToolTip(
-                        rackText("rack.missingPin", "Parameter unavailable. Rebind this mapping."));
-                }
-                control = dial;
-            }
+            control = parameterControl(key, entry, "parameter");
             control->setObjectName("rack.parameter");
             control->setProperty("rack.parameter", knob.parameter);
             control->setProperty("rack.client", QString::fromStdString(key.device));
@@ -162,6 +139,8 @@ void RackWindow::Impl::placeParameters(Strip &strip)
             control->installEventFilter(q);
         }
         control->setEnabled(entry && model.available);
+        if (qobject_cast<QComboBox *>(control))
+            control->setFixedSize(pitch - 6, 28);
         if (entry)
             displayParameter(control, *entry);
         place(control,
@@ -194,7 +173,8 @@ void RackWindow::Impl::updateParameters()
             if (fresh.load(session, key.context, *device))
             {
                 const bool rebuild = model.failedRead.isEmpty() || model.generation != fresh.generation ||
-                                     model.revision != fresh.revision || model.plugin != fresh.plugin;
+                                     model.revision != fresh.revision || model.plugin != fresh.plugin ||
+                                     model.panel != fresh.panel;
                 if (rebuild || fresh.refresh(model.failedRead))
                 {
                     if (model.reported &&
@@ -223,10 +203,13 @@ void RackWindow::Impl::updateParameters()
         std::vector<QWidget *> visible;
         for (const auto &[control, widget] : controls)
             if (control.key == key &&
-                (control.role == 51 || control.role == frontPowerRole || control.role == rearPowerRole) &&
+                (control.role == 51 || control.role == panelReadoutRole || control.role == frontPowerRole ||
+                 control.role == rearPowerRole) &&
                 widget->isVisible() && widget->isEnabled() && widget->property("rack.parameter").isValid())
             {
-                ids.append(widget->property("rack.parameter").toString());
+                const auto id = widget->property("rack.parameter").toString();
+                if (!ids.contains(id))
+                    ids.append(id);
                 visible.push_back(widget);
             }
         if (ids.isEmpty())
@@ -296,6 +279,8 @@ bool RackWindow::Impl::parameterEvent(QObject *object, QEvent *event)
         return false;
     const auto control = found->first;
     const auto key = control.key;
+    if (!models.contains(key) || (models.at(key).panel && event->type() == QEvent::ContextMenu))
+        return false;
     const auto index = control.segment;
     auto *widget = found->second;
     if (event->type() == QEvent::ContextMenu)

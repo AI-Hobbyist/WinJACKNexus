@@ -4,6 +4,8 @@
 
 ## 先选接入方式
 
+**由节点 DLL 自定义布局**时，先读 [Rack Front Panel API v1 开发文档](Rack-Front-Panel-API.md)。普通虚拟节点可以直接声明多行网格、跨格控件和只读显示。布局由宿主绘制，不必修改下面的专用面板实现。
+
 | 节点 | 正面 | 主要入口 |
 | --- | --- | --- |
 | Rack I/O、普通虚拟节点 | 按真实音频端口显示电平，按 MIDI 端口显示活动灯。Rack I/O 的同一路 EXT 与内部插孔共用列 | `RackSession.cpp`、`RackFront.inc` |
@@ -18,7 +20,7 @@
 
 普通虚拟节点有端口即可使用通用面板。需要新增专用交互时，先确认节点在 `populateNodeLibrary` 的虚拟节点筛选中可用，核对 [Node API](Node-API.md)。独立系统设备、数字调音台、SF2 Loader 等未进入虚拟节点菜单的类型，不能仅靠注册前面板取得虚拟处理能力。
 
-## 一次接入的顺序
+## 在宿主内接入专用面板的顺序
 
 1. 在 [RackSession](../../src/patchbay/mod/src/RackSession.cpp) 的设备描述中复用节点的稳定客户端 ID、上下文、端口 ID、方向、种类和在线状态。标题和翻译只用于显示。嵌套子图单独占柜，外侧与内侧端口使用不同上下文。不要在父柜复制子柜接口。
 2. 在 [RackControls.inc](../../src/patchbay/mod/src/RackControls.inc) 的 `deviceRows`、`placeDevice` 中分配占用行，按 [PortRow](../../src/patchbay/mod/include/mod_patchbay/RackGeometry.hpp) 统一计算端口。每横排输入和输出合计最多 16 路。Rack I/O 优先 8 入 8 出，单侧余位让给另一侧。面板只有一块时用原名，多块按 A、B、C 接续。折行只增加视图行，设备顺序和信号图不变。

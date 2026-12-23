@@ -392,7 +392,7 @@ void RackWindow::Impl::updateMove(double seconds)
         }
         if (strip.cabinet > destination)
             break;
-        const int height = deviceHeight(*strip.device, strip.segments, rear);
+        const int height = deviceHeight(strip.key.context, *strip.device, strip.segments);
         line = strip.rect.top();
         if (pointer.y() < line + height / 2)
             break;

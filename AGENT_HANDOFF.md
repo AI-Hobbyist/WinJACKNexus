@@ -1,5 +1,11 @@
 # Agent 交接手册
 
+## 2026-12-23 · Rack Front Panel API v1
+
+- **IN_PROGRESS**。阶段一已实现并验证，随本次提交推送至 `main`，基线 `63411c9e`。普通虚拟节点可通过 `caps.panelLayout` 和 `panel.layout` 声明多行网格，支持跨格、读写控件、只读显示和手动映射切换。原有专用设备、旧参数映射及工程格式沿用。涉及 `src/patchbay/mod` 的机架参数模型、前面板、布局、交互，`locate` 四语，`Develop/Node` 契约测试和开发指南、Native Fx 文档。
+- **PASS**。现有 build 内 Release `wjn_rack_view_tests` 构建通过，有既有 C4273 告警。Windows 实窗 `--parameters` 1325 项通过，显示 7 次，Microsoft YaHei UI，未连接 JACK。四语键和开发文档链接通过。日志见 `build/rack-front-api-{build,ui,docs}.log`。生命周期测试 SKIPPED (Prohibited by user policy)，人工验收已跳过（用户指令）。
+- 下一步核验阶段一远端提交，再完成可编译 Demo、实际 DLL 三处 UI 和处理验证、增量替换包。未安装或停止现有应用。保留原有未跟踪文件、主题及工具。
+
 ## 2026-12-20 · Windows x64 1.1 完整发行
 
 - **COMPLETED**　从 `main` 的 `8f959565` 全量重编 Release，保留 VST2 和 VST3。2026-12-20 02:36:56 UTC 通过 GitHub API 发布 [WinJACKNexus 1.1](https://github.com/AI-Hobbyist/WinJACKNexus/releases/tag/1.1)，已核对为最新正式版。远端标签 `1.1` 指向 `3367cf436a0f873bb667c84d77bb64538731690f`。根目录用户原包 `WJN_Release.7z` 未修改。

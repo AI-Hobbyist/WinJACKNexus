@@ -277,6 +277,8 @@
       "rack.configure": "Configure",
       "rack.parameters": "All parameters",
       "rack.addKnob": "Add component",
+      "rack.nodePanel": "Use node layout",
+      "rack.manualPanel": "Use manual mappings",
       "rack.editor": "Open editor",
       "rack.noEditor": "Editor unavailable",
       "rack.find": "Locate in graph",

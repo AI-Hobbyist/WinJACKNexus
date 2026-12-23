@@ -22,7 +22,8 @@ void RackWindow::Impl::paintFront(QPainter &p, const Strip &strip)
         {
             if (name.isEmpty() && !model->second.name.isEmpty())
                 name = model->second.name;
-            if (model->second.mappings.empty() && (model->second.available || model->second.reported))
+            if (!model->second.panel && model->second.mappings.empty() &&
+                (model->second.available || model->second.reported))
                 label(p, strip.parameterRect().adjusted(8, 55, -8, -9),
                       !model->second.available
                           ? rackText("rack.paramUnavailable", "Parameter controls unavailable")

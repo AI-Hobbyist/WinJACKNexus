@@ -139,8 +139,9 @@ struct Strip
     }
     bool plugin() const
     {
-        return device->plugin == "mod_vst_host" || device->plugin.startsWith("native/");
+        return panelDevice || device->plugin == "mod_vst_host" || device->plugin.startsWith("native/");
     }
+    bool panelDevice{};
     static constexpr int meterColumn = 48;
     bool instrument{};
     int segments = 1;
@@ -257,7 +258,7 @@ bool deckPlot(const Device &device)
            ControlDeck::Service::instance().analysis(device.deckId) != nullptr;
 }
 
-int deviceHeight(const Device &device, int count, bool rear)
+int standardHeight(const Device &device, int count, bool rear)
 {
     if (!rear && pluginDevice(device))
         return Style::pluginHeight + Style::gutter;
@@ -391,6 +392,7 @@ struct RackWindow::Impl
     bool rear{};
     bool physical = true;
     bool layingOut{};
+    bool panelSizeChanged{};
     bool dirty = true;
     int width = Style::normalWidth;
     QString status;
@@ -435,12 +437,17 @@ struct RackWindow::Impl
     void synchronize();
     void localize();
     void layout();
+    static constexpr int panelRowHeight = 5 * Style::pitch;
+    int deviceHeight(const Id &context, const Device &device, int count) const;
+    void discoverPanels();
     void placeDevice(const Cabinet &cabinet, const Device &device, int cabinetIndex, int index,
                      const QRect &container, int y);
     const std::vector<PortRow> &deviceRows(const Id &context, const Device &device, bool io);
     void placeActions(Strip &strip);
     static constexpr int frontPowerRole = 53;
     static constexpr int rearPowerRole = 54;
+    static constexpr int panelCaptionRole = 55;
+    static constexpr int panelReadoutRole = 56;
     const Parameter *bypass(const Key &key) const;
     bool powered(const Strip &strip) const;
     void switchPower(const Key &key, bool on);
@@ -491,6 +498,8 @@ struct RackWindow::Impl
     bool context(QContextMenuEvent *);
     bool tooltip(QHelpEvent *);
     void placeParameters(Strip &strip);
+    void placePanel(Strip &strip, PanelModel &model);
+    QWidget *parameterControl(const Key &key, Parameter *entry, const QString &type);
     void updateParameters();
     void placeMixer(Strip &strip);
     void placeDeck(Strip &strip);
@@ -563,6 +572,7 @@ struct RackWindow::Impl
 #include "RackControlDeck.inc"
 #include "RackLeads.inc"
 #include "RackWiring.inc"
+#include "RackFrontPanel.inc"
 #include "RackParameters.inc"
 
 RackWindow::RackWindow(Session *session, QWidget *owner)

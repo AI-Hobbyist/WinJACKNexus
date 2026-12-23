@@ -332,4 +332,6 @@ The FX host registers each discovered library through `I18nManager::registerLibr
 
 ### Rack front panel
 
+The optional [Rack Front Panel API v1](../Node/Rack-Front-Panel-API.md) adds an opt-in grid via `caps.panelLayout = 1` and `panel.layout`. Existing effects keep their automatic or user-pinned controls without that capability. Use the same channel-qualified parameter IDs for a declared layout.
+
 Native Fx nodes export the optional GUI-thread function `const char *wjn_rack_request(INode *, const char *)`. Protocol 1 shares the VST rack operations caps, list, read, begin, set and end. Each mapping identifies the effect family, channel scope and parameter key. The per-instance generation expires with the node. Read-only fields reject editing. A normalized write resolves to the declared range or an exact enumeration value, updates just that field on the selected channel or all eight channels and refreshes the existing editor. The native processor, ports and per-channel storage stay in place. See [Rack front panel development](../Node/Rack-Front-Panel.md).

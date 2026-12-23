@@ -277,6 +277,8 @@
       "rack.configure": "配置",
       "rack.parameters": "全部参数",
       "rack.addKnob": "添加组件",
+      "rack.nodePanel": "使用节点布局",
+      "rack.manualPanel": "使用手动映射",
       "rack.editor": "打开编辑器",
       "rack.noEditor": "编辑器不可用",
       "rack.find": "在节点图中定位",

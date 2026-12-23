@@ -295,6 +295,8 @@
       "rack.configure",
       "rack.parameters",
       "rack.addKnob",
+      "rack.nodePanel",
+      "rack.manualPanel",
       "rack.editor",
       "rack.noEditor",
       "rack.find",

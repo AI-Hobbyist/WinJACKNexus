@@ -177,6 +177,7 @@ void RackWindow::Impl::synchronize()
         resetControls();
         strips.clear();
         cabinets = session->cabinets();
+        discoverPanels();
         if (project)
         {
             current.clear();
@@ -350,7 +351,8 @@ void RackWindow::Impl::layout()
         for (int n = 0; n < int(cabinet.devices.size()); ++n)
         {
             const auto &device = cabinet.devices[n];
-            const int size = deviceHeight(device, int(deviceRows(cabinet.context, device, false).size()), rear);
+            const int size =
+                deviceHeight(cabinet.context, device, int(deviceRows(cabinet.context, device, false).size()));
             if (columns.back().length && columns.back().length + size > height + Style::gutter)
                 columns.push_back({group, false, n, n});
             columns.back().length += size;
@@ -395,7 +397,8 @@ void RackWindow::Impl::layout()
             {
                 const auto &device = cabinet.devices[n];
                 placeDevice(cabinet, device, i, n, column.content, next);
-                next += deviceHeight(device, int(deviceRows(cabinet.context, device, false).size()), rear);
+                next += deviceHeight(cabinet.context, device,
+                                     int(deviceRows(cabinet.context, device, false).size()));
             }
         column.occupied = y - bar->value() + column.length;
     }
@@ -442,6 +445,44 @@ void RackWindow::Impl::layout()
         if (!placed.contains(widget))
             widget->hide();
     layingOut = false;
+    // Existing plug-in hosts still load lazily when first visible.
+    if (panelSizeChanged)
+    {
+        panelSizeChanged = false;
+        layout();
+    }
+}
+
+void RackWindow::Impl::discoverPanels()
+{
+    if (!session->request)
+        return;
+    for (const auto &cabinet : cabinets)
+        for (const auto &device : cabinet.devices)
+        {
+            if (!device.online || pluginDevice(device) || device.splitter || mixerDevice(device) ||
+                !device.deckId.isEmpty() || device.plugin == "mod_midi_matrix" ||
+                device.plugin == "mod_midi_spilit")
+                continue;
+            const auto caps = session->request(cabinet.context, device.id, {{"op", "caps"}});
+            if (caps.value("ok").toBool() && caps.value("protocol").toInt() == 1 &&
+                caps.value("panelLayout").toInt() == 1)
+                models[{cabinet.context, device.id}].load(session, cabinet.context, device, caps);
+        }
+}
+
+int RackWindow::Impl::deviceHeight(const Id &context, const Device &device, int count) const
+{
+    if (!rear)
+    {
+        const auto model = models.find({context, device.id});
+        if (model != models.end())
+        {
+            const auto &panel = model->second.panel;
+            return Style::pluginHeight + Style::gutter + (panel ? (panel->rows - 1) * panelRowHeight : 0);
+        }
+    }
+    return standardHeight(device, count, rear);
 }
 
 const std::vector<PortRow> &RackWindow::Impl::deviceRows(const Id &context, const Device &device, bool io)
@@ -454,8 +495,8 @@ const std::vector<PortRow> &RackWindow::Impl::deviceRows(const Id &context, cons
 
     const int panelWidth = width - 2 * style.railWidth;
     const int jackPitch = std::max(24, qCeil(style.socketRadius * 2) + 3);
-    if (!rear && (pluginDevice(device) || deckPlot(device) || device.plugin == "mod_midi_matrix" ||
-                  device.plugin == "mod_midi_spilit"))
+    if (!rear && (pluginDevice(device) || models.contains(key) || deckPlot(device) ||
+                  device.plugin == "mod_midi_matrix" || device.plugin == "mod_midi_spilit"))
     {
         result.push_back({{}, {}, panelWidth / 2});
         return result;
@@ -509,7 +550,7 @@ void RackWindow::Impl::placeDevice(const Cabinet &cabinet, const Device &device,
     const bool mixer = !rear && mixerDevice(device);
     const bool deck = !rear && device.online && !device.deckId.isEmpty();
     const bool matrix = !rear && device.plugin == "mod_midi_matrix";
-    const bool combined = !rear && pluginDevice(device);
+    const bool combined = !rear && (pluginDevice(device) || models.contains({cabinet.context, device.id}));
     const auto &parts = deviceRows(cabinet.context, device, io);
     const int count = int(parts.size());
     auto [input, output] = banks(device, io);
@@ -525,7 +566,8 @@ void RackWindow::Impl::placeDevice(const Cabinet &cabinet, const Device &device,
     const int end = io ? column.end : count;
     for (int segment = io ? column.first : 0; segment < end; ++segment)
     {
-        const int h = deck && deckPlot(device)               ? 14 * Style::pitch - Style::gutter
+        const int h = combined ? deviceHeight(cabinet.context, device, count) - Style::gutter
+                      : deck && deckPlot(device)             ? 14 * Style::pitch - Style::gutter
                       : mixer                                ? 16 * Style::pitch - Style::gutter
                       : matrix                               ? 3 * Style::pitch - Style::gutter
                       : segment == 0 && pluginDevice(device) ? Style::pluginHeight
@@ -540,6 +582,7 @@ void RackWindow::Impl::placeDevice(const Cabinet &cabinet, const Device &device,
                     input,
                     output};
         strip.segments = count;
+        strip.panelDevice = combined;
         const int division = parts[segment].division;
         strip.input.range = parts[segment].input;
         strip.output.range = parts[segment].output;
@@ -556,7 +599,11 @@ void RackWindow::Impl::placeDevice(const Cabinet &cabinet, const Device &device,
             {
                 auto [model, inserted] = models.try_emplace(strip.key);
                 if (inserted)
+                {
                     model->second.load(session, strip.key.context, device);
+                    if (!rear && model->second.panel && model->second.panel->rows > 1)
+                        panelSizeChanged = true;
+                }
                 if (!rear)
                     placeParameters(strip);
             }
@@ -616,7 +663,7 @@ void RackWindow::Impl::placeActions(Strip &strip)
     if (strip.device->splitter && strip.device->online)
         add(Icon::configure, rackText("rack.configure", "Configure"),
             [this, key] { configureSplitter(key); });
-    if (strip.plugin())
+    if (strip.plugin() && !models.at(key).panel)
     {
         auto *all = add(Icon::parameters, rackText("rack.parameters", "All parameters"),
                         [this, key] { parameters(key, false); });
@@ -666,6 +713,13 @@ void RackWindow::Impl::menu(const Key &key, const QPoint &point)
     }
     auto *graph = menu.addAction(rackText("rack.find", "Locate in graph"));
     auto *duplicate = menu.addAction(rackText("rack.newWindow", "Open in new window"));
+    QAction *changePanel = nullptr;
+    if (const auto model = models.find(key);
+        model != models.end() && model->second.available &&
+        (model->second.panel || (model->second.supportsPanel && device->layout.custom)))
+        changePanel =
+            menu.addAction(device->layout.custom ? rackText("rack.nodePanel", "Use node layout")
+                                                 : rackText("rack.manualPanel", "Use manual mappings"));
     if (key.device == "@io")
     {
         menu.addSeparator();
@@ -675,6 +729,20 @@ void RackWindow::Impl::menu(const Key &key, const QPoint &point)
     const auto *choice = menu.exec(point);
     if (!choice || identity != generation || !session)
         return;
+    if (choice == changePanel)
+    {
+        const auto *currentDevice = session->device(key.context, key.device);
+        const auto model = models.find(key);
+        if (!currentDevice || model == models.end() || !model->second.available ||
+            session->generation() != identity)
+            return;
+        auto layout = currentDevice->layout;
+        layout.custom = !layout.custom;
+        if (layout.custom && layout.knobs.empty())
+            layout.knobs = model->second.mappings;
+        session->setLayout(key.context, key.device, layout);
+        return;
+    }
     if (choice == detect || choice == remove)
     {
         if (auto *owner = session->canvas(key.context))
