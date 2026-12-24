@@ -363,10 +363,13 @@ MANUAL/PENDING 退出程序后覆盖 ui.dll 和 mod_patchbay.dll。未安装到�
 
 ## 2026-12-25 · 机架独立机柜、嵌套 EXT 与效果器面板
 
-- IN_PROGRESS。基线为 main 的 `2a16abcd`，包含上一版接口箱 `366be3ce`。本次用户决策已记入 `WJN_RACK_VIEW_DEVELOPMENT_PLAN.md` 首节。父机架为每个子图单列接口箱，输入写 `TO EXT-IN`，输出写 `FROM EXT-OUT`，本级接口名称和端口 ID 沿用。插孔上方指示灯只反映外侧连接，红断绿通，可分开改色。线缆在最上层，悬停被挡控件时仅相关线缆变淡，点击穿透。
+- COMPLETED。基线为 main 的 `2a16abcd`，包含上一版接口箱 `366be3ce`。本次用户决策已记入 `WJN_RACK_VIEW_DEVELOPMENT_PLAN.md` 首节。父机架为每个子图单列接口箱，输入写 `TO EXT-IN`，输出写 `FROM EXT-OUT`，本级接口名称和端口 ID 沿用。插孔上方指示灯只反映外侧连接，红断绿通，可分开改色。线缆在最上层，悬停被挡控件时仅相关线缆变淡，点击穿透。
 - 接口箱按面板接续，效果器优先整台换柜。节点网格高于整柜才临时使用 VST 式映射。编辑器优先打开自带 GUI，只有前面板的节点另开完整面板，两端共用实例。Codex 实施编辑器选择、参数模型、主题注册、测试和打包，agy 实施原生 Qt 前端。改动涉及 `src/patchbay/mod` 的 RackParameterModel、RackWindow、Library 和 Rack*.inc，`Develop/Node` 的机架检查、测试专用 Stereo Lab 变体、CMake 与前面板契约，两套主题模板及内嵌资源、UI-API、指南、计划和本地 Wiki 源。
 - PASS。原 `build`，Visual Studio 18，x64 Release，VST2 保持开启，未全量重编。构建记录在 `build/rack-cabinets-{configure,fixture,ext-build,fit-build}.log`。保留既有 Node / Native Fx 声明 C4273 警告。测试 DLL 仅在测试目录，不进入交付包。
 - PASS。当前芙宁娜主题、Microsoft YaHei UI、Windows 可见实窗。组合检查 7,931 项，显示 23 次。主题检查 3,540 项，显示 2 次。核对 8 个主题副本仅增加两项颜色，并验证旧主题继承、两套模板和内置资源。详见 `build/rack-cabinets-{windows,theme-windows,themes}.log`。早期拟物灯取色、子柜定位和指针路由断言失败已处理，测试以可见 HWND 定向移动鼠标并检查遮挡按钮可点击。失效的专用测试进程已结束，用户程序和音频未中断。
 - PASS。实窗截图曾显示满柜上叠加空机位。同步重绘在布局完成前读取最后一柜，日志 `build/rack-cabinets-diagnostic-windows.log` 记录长度 300、占用 0。布局中暂缓缓存绘制，已移除调试输出，新增相邻空柜与满柜提示差异断言。最终分柜实窗定向复验 273 项，显示 5 次，通过 460 / 459 像素临界高度与参数联动。见 `build/rack-cabinets-fit-windows.log`、`build/rack-images/rack-effects-continued.png` 和 `rack-group-siblings-rear.png`。
 - PASS `build/rack-cabinets-compatibility.log`。已核对本机安装基线、上一版 StageBox 覆盖包、四语目录、DLL 导入导出与 41 个已安装调用方。实机 JACK、硬件听音、人工安装和人工验收已跳过（用户指令），未验证实机信号和安装后启动。生命周期检查 SKIPPED (Prohibited by user policy)。
-- 检查点尚待提交推送功能、核验远端、生成并核对两种基线的增量包。现有未跟踪工具、主题、素材、原包及参考文件均保留。
+- 功能提交 `4d3839aacba4592ebd623dd72298784d9faa3b9d` 已推送并经 `git ls-remote origin refs/heads/main` 确认。打包时已跟踪文件干净，现有未跟踪工具、主题、素材、原包及参考文件均保留。最后一次提交只更新此交接记录，提交后核对远端和工作区。
+- PASS。本机当前文件匹配 `daf3af99` 前面板 / Stereo Lab 基线，应选 `build/WinJACKNexus-1.1-Rack-Cabinets-x64-Overlay.zip`。16 项，9,467,787 字节，SHA-256 `d425949e96ab013c9ec8ca09577c809c80a80d5e4a5fde36ca496d3d470822a0`。包含 ui.dll、mod_patchbay.dll、wjn_default_theme.dll、五个语言目录文件与八个皮肤。
+- PASS。已覆盖 `366be3ce` StageBox 的版本可选 `build/WinJACKNexus-1.1-Rack-Cabinets-From-StageBox-x64-Overlay.zip`。10 项，8,270,933 字节，SHA-256 `d4ba86248d676076c3797d9a088270d5656f39d46f7bf4015f0c05ebf3683679`。保留上一版 ui.dll 和语言文件。两个包均附 .manifest.json 和 .zip.sha256，已逐项核对路径、CRC、文件摘要、共享文件一致性、两个 EXT 文案和无调试输出，见 `build/rack-cabinets-{package,bundle-check}.log`。打包时沙箱内 Git 读取用户级 ignore 出现权限警告，源文件、安装基线及包校验均成功。
+- 无剩余自动步骤。安装目录未覆盖，当前进程仍运行。使用时先退出软件并备份待替换文件，按基线二选一，将压缩包按原路径覆盖到 WinJACKNexus.exe 所在目录。单独修改过的主题请先保留副本。
