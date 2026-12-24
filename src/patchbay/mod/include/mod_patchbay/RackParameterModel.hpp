@@ -88,6 +88,32 @@ struct ParameterModel
     bool supportsPanel{};
     std::optional<FrontPanel> panel;
 
+    enum class EditorTarget
+    {
+        unavailable,
+        module,
+        frontPanel
+    };
+
+    EditorTarget editorTarget(const Device &device) const
+    {
+        if (!device.online || !available)
+            return EditorTarget::unavailable;
+        if (device.editor && editor)
+            return EditorTarget::module;
+        // A saved manual layout skips the descriptor query until the user opens the panel.
+        if (panel || (supportsPanel && device.layout.custom))
+            return EditorTarget::frontPanel;
+        return EditorTarget::unavailable;
+    }
+
+    bool loadFrontPanel(Session *owner, const Id &graph, const Device &device)
+    {
+        auto original = device;
+        original.layout.custom = false;
+        return load(owner, graph, original) && panel.has_value();
+    }
+
     QJsonObject call(QJsonObject data) const
     {
         if (!session || !session->request || session->generation() != project)

@@ -112,7 +112,7 @@ QJsonObject Model::request(const QJsonObject &data)
         reply.insert("name", text("name", "Stereo Lab"));
         reply.insert("format", "Node");
         reply.insert("count", int(FieldCount));
-        reply.insert("editor", true);
+        reply.insert("editor", hasEditor);
         reply.insert("instrument", false);
         reply.insert("power", describe(Bypass, true));
         return reply;

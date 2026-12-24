@@ -23,12 +23,15 @@
         const auto controls = registry.descriptor("winjacknexus-controls");
         expect(controls && controls->tokens.size() == 27, "shared UI material namespace");
         auto descriptor = registry.descriptor("module-winjacknexus-patchbay");
-        expect(descriptor && descriptor->tokens.size() == 103, "rack tokens plus the existing card color");
+        expect(descriptor && descriptor->tokens.size() == 106,
+               "rack roles, card color and offline opacity");
         const auto prefix = descriptor->namespacePrefix + "rack-";
         auto *core = UI::ThemeManager::installedThemeCore();
         require(core && core->refreshRegisteredNamespaces(&error), "refresh host resolution");
-        auto validate = [&](UI::ThemeCore &resolver, bool declared) {
+        auto validate = [&](UI::ThemeCore &resolver, bool hasLamps) {
             auto snapshot = resolver.snapshot();
+            const bool hasRack = !resolver.declaredValue(prefix + "front").isEmpty();
+            expect(!hasLamps || hasRack, "new theme declares the complete rack palette");
             int count = 0;
             for (const auto &item : descriptor->tokens)
             {
@@ -39,7 +42,10 @@
                     report("Missing " + item.name);
                 expect(!value.isEmpty() && UI::ThemeRegistry::valueMatchesType(item.type, value),
                        "resolved typed rack property");
-                expect(declared == !resolver.declaredValue(item.name).isEmpty(), "explicit versus inherited");
+                const bool lamp =
+                    item.name == prefix + "ext-connected" || item.name == prefix + "ext-disconnected";
+                expect((lamp ? hasLamps : hasRack) == !resolver.declaredValue(item.name).isEmpty(),
+                       "explicit versus inherited");
                 ++count;
             }
             for (const auto &item : controls->tokens)
@@ -47,7 +53,7 @@
                 expect(!snapshot->value(item.name).isEmpty() &&
                            UI::ThemeRegistry::valueMatchesType(item.type, snapshot->value(item.name)),
                        "typed public material property");
-                expect(declared == !resolver.declaredValue(item.name).isEmpty(),
+                expect(hasRack == !resolver.declaredValue(item.name).isEmpty(),
                        "old skin defaults versus new CSS");
             }
             expect(snapshot->value("--wjn-theme-controls-dial-face") ==
@@ -59,9 +65,12 @@
                     report(issue.token + " " + issue.message);
                     expect(false, "no ignored, duplicate, or invalid rack properties");
                 }
-            expect(count == 102 && snapshot->value(prefix + "front") ==
+            expect(count == 104 && snapshot->value(prefix + "front") ==
                                        snapshot->value("--wjn-theme-global-surface-panel"),
                    "complete bindings to the theme palette");
+            expect(snapshot->value(prefix + "ext-connected") == snapshot->value(prefix + "success") &&
+                       snapshot->value(prefix + "ext-disconnected") == snapshot->value(prefix + "danger"),
+                   "old and updated themes inherit the same EXT lamp colors");
         };
 
         UI::ThemeCore validator;
@@ -77,7 +86,7 @@
             validate(validator, true);
             if (name == names.first())
                 current = package;
-            report("PASS 102 rack and 27 hardware properties in " + name);
+            report("PASS 104 rack and 27 hardware properties in " + name);
         }
         for (const auto &folder : {"template", "template-simple-dev"})
         {

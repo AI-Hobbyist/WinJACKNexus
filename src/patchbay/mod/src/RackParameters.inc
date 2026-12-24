@@ -64,7 +64,8 @@ bool RackWindow::Impl::setParameter(const Key &key, const QString &id, double va
     if (auto *parameter = model.find(id))
         for (const auto &[control, widget] : controls)
             if (control.key == key &&
-                (control.role == 51 || control.role == panelReadoutRole || control.role == frontPowerRole ||
+                (control.role == 51 || control.role == panelControlRole ||
+                 control.role == panelReadoutRole || control.role == frontPowerRole ||
                  control.role == rearPowerRole) &&
                 widget->property("rack.parameter").toString() == id)
                 displayParameter(widget, *parameter);
@@ -76,7 +77,7 @@ void RackWindow::Impl::placeParameters(Strip &strip)
     const Key key = strip.key;
     auto &model = models.at(key);
     strip.instrument = model.instrument;
-    if (model.panel)
+    if (usesNodePanel(model))
     {
         placePanel(strip, model);
         return;
@@ -170,7 +171,9 @@ void RackWindow::Impl::updateParameters()
             if (!device || !device->online)
                 continue;
             PanelModel fresh;
-            if (fresh.load(session, key.context, *device))
+            const bool loaded = frontPanelTarget ? fresh.loadFrontPanel(session, key.context, *device)
+                                                 : fresh.load(session, key.context, *device);
+            if (loaded)
             {
                 const bool rebuild = model.failedRead.isEmpty() || model.generation != fresh.generation ||
                                      model.revision != fresh.revision || model.plugin != fresh.plugin ||
@@ -203,7 +206,8 @@ void RackWindow::Impl::updateParameters()
         std::vector<QWidget *> visible;
         for (const auto &[control, widget] : controls)
             if (control.key == key &&
-                (control.role == 51 || control.role == panelReadoutRole || control.role == frontPowerRole ||
+                (control.role == 51 || control.role == panelControlRole ||
+                 control.role == panelReadoutRole || control.role == frontPowerRole ||
                  control.role == rearPowerRole) &&
                 widget->isVisible() && widget->isEnabled() && widget->property("rack.parameter").isValid())
             {
@@ -273,13 +277,15 @@ bool RackWindow::Impl::parameterEvent(QObject *object, QEvent *event)
         event->type() != QEvent::KeyPress)
         return false;
     const auto found = std::find_if(controls.begin(), controls.end(), [&](const auto &item) {
-        return item.second == object && (item.first.role == 50 || item.first.role == 51);
+        return item.second == object &&
+               (item.first.role == 50 || item.first.role == 51 || item.first.role == panelControlRole);
     });
     if (found == controls.end())
         return false;
     const auto control = found->first;
     const auto key = control.key;
-    if (!models.contains(key) || (models.at(key).panel && event->type() == QEvent::ContextMenu))
+    if (!models.contains(key) || ((control.role == panelControlRole || usesNodePanel(models.at(key))) &&
+                                  event->type() == QEvent::ContextMenu))
         return false;
     const auto index = control.segment;
     auto *widget = found->second;

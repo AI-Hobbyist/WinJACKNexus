@@ -3,12 +3,22 @@ void RackWindow::Impl::positionRear(Strip &strip)
 {
     const auto r = strip.rect;
     const int segment = strip.segment;
-    const auto registerJack = [&](const Socket &socket, int index, QPoint point, int caption, bool muted) {
+    const auto registerJack = [&](const Socket &socket, int index, QPoint point, int caption, bool muted,
+                                  int jackOffset = 0) {
         const int radius = qCeil(style.socketRadius);
         const QRect extent(point.x() - radius, point.y() - radius, 2 * radius + 1, 2 * radius + 1);
-        jacks[socket.key] = {
-            point, strip.clip,        strip.key,  index, segment, socket.output, strip.clip.contains(extent),
-            muted, std::abs(caption), caption > 0, strip.cabinet};
+        jacks[socket.key] = {point,
+                             strip.clip,
+                             strip.key,
+                             index,
+                             segment,
+                             socket.output,
+                             strip.clip.contains(extent),
+                             muted,
+                             std::abs(caption),
+                             caption > 0,
+                             strip.cabinet,
+                             jackOffset};
     };
     if (!strip.groups.empty())
     {
@@ -56,10 +66,20 @@ void RackWindow::Impl::positionRear(Strip &strip)
         const int count = bank.range.count;
         if (!count)
             continue;
+        const QString interfaceTitle =
+            strip.stageBox() ? (output ? QStringLiteral("FROM EXT-OUT") : QStringLiteral("TO EXT-IN"))
+            : strip.io()     ? (output ? QStringLiteral("EXT-OUT") : QStringLiteral("EXT-IN"))
+                             : QString();
         // PortRow has already assigned the capacity. Pack short banks from
         // the same left edge, keeping their spare width clear of the jacks.
         auto area = bank.area;
-        const int preferred = std::max(interfaceBox ? 68 : 0, 12 + count * 44);
+        const int minInterfaceWidth =
+            interfaceBox
+                ? std::max(68,
+                           QFontMetrics(style.font(Face::readout, true)).horizontalAdvance(interfaceTitle) +
+                               16)
+                : 0;
+        const int preferred = std::max(minInterfaceWidth, 12 + count * 44);
         area.moveLeft(nextLeft);
         area.setWidth(std::min(area.width(), preferred));
         nextLeft = area.right() + 17;
@@ -76,20 +96,20 @@ void RackWindow::Impl::positionRear(Strip &strip)
             while (slot + length < count && bank.ports[index + length]->kind == bank.ports[index]->kind)
                 ++length;
             const auto direction = output ? QStringLiteral("OUT") : QStringLiteral("IN");
-            const auto title = interfaceBox ? (output ? QStringLiteral("EXT-OUT") : QStringLiteral("EXT-IN"))
-                                            : (midi ? QStringLiteral("MIDI") : direction);
+            const auto title = interfaceBox ? interfaceTitle : (midi ? QStringLiteral("MIDI") : direction);
             const int w = length * pitch;
             const int padding = length == count ? 5 : -1;
             const QRect panelRect = interfaceBox && length == count
                                         ? QRect(area.left() + 1, y - 56, area.width() - 2, 82)
                                         : QRect(origin + slot * pitch - padding, y - 56, w + 2 * padding, 82);
             strip.panels.push_back({panelRect, title, output, midi});
+            const int jackOffset = interfaceBox ? 10 : 0;
             for (int j = 0; j < length; ++j)
             {
                 const int x = origin + (slot + j) * pitch + pitch / 2;
                 const auto &registered = strip.io() ? *bank.paired[index + j] : *bank.ports[index + j];
                 const int displayIndex = registered.groupIndex >= 0 ? registered.groupIndex : index + j;
-                registerJack(registered, displayIndex, {x, y}, pitch, false);
+                registerJack(registered, displayIndex, {x, y + jackOffset}, pitch, false, jackOffset);
             }
             slot += length;
         }
@@ -329,25 +349,23 @@ void RackWindow::Impl::paintRearSockets(QPainter &p, const Strip &strip)
                   Face::readout, Qt::AlignCenter);
         }
         paintSocket(p, center, color);
+        const Endpoint *exterior = nullptr;
+        if (strip.io() || strip.stageBox())
+        {
+            exterior = strip.io() ? session->boundaryPeer(port.key) : &port.key;
+            const auto *extWire = exterior ? session->connection(*exterior) : nullptr;
+            const QPointF indicator(center.x(), center.y() - 19.0);
+            C::drawMarker(p, indicator, 3.0,
+                          extWire && extWire->alive ? extConnectedColor : extDisconnectedColor,
+                          style.socketRim);
+        }
         if (strip.io())
         {
-            if (const auto *exterior = session->boundaryPeer(port.key))
+            if (exterior && session->conflict(*exterior))
             {
-                if (const auto *extWire = session->connection(*exterior))
-                {
-                    const auto extColor = !extWire->alive ? style.muted
-                                          : midi          ? style.cableMidi
-                                                          : style.accent;
-                    const QPointF indicator(center.x() + style.socketRadius + 2.0,
-                                            center.y() - style.socketRadius - 1.0);
-                    C::drawMarker(p, indicator, 3.0, extColor, style.socketRim);
-                }
-                if (session->conflict(*exterior))
-                {
-                    p.setPen(QPen(style.cableInvalid, 2));
-                    p.setBrush(Qt::NoBrush);
-                    p.drawEllipse(QPointF(center), style.socketRadius + 4, style.socketRadius + 4);
-                }
+                p.setPen(QPen(style.cableInvalid, 2));
+                p.setBrush(Qt::NoBrush);
+                p.drawEllipse(QPointF(center), style.socketRadius + 4, style.socketRadius + 4);
             }
         }
         else if (const auto *wire = session->connection(port.key); wire && !session->conflict(port.key))

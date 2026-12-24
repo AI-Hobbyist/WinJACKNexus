@@ -16,6 +16,8 @@
   --wjn-theme-module-winjacknexus-patchbay-rack-amber: var(--wjn-theme-global-accent-secondary);
   --wjn-theme-module-winjacknexus-patchbay-rack-danger: var(--wjn-theme-global-state-danger);
   --wjn-theme-module-winjacknexus-patchbay-rack-success: var(--wjn-theme-global-state-success);
+  --wjn-theme-module-winjacknexus-patchbay-rack-ext-disconnected: var(--wjn-theme-module-winjacknexus-patchbay-rack-danger);
+  --wjn-theme-module-winjacknexus-patchbay-rack-ext-connected: var(--wjn-theme-module-winjacknexus-patchbay-rack-success);
   --wjn-theme-module-winjacknexus-patchbay-rack-in: var(--wjn-theme-patchbay-node-port-audio-input-color);
   --wjn-theme-module-winjacknexus-patchbay-rack-out: var(--wjn-theme-patchbay-node-port-audio-output-color);
   --wjn-theme-module-winjacknexus-patchbay-rack-plug: var(--wjn-theme-global-meter-level-label);

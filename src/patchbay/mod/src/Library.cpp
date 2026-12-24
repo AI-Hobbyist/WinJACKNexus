@@ -4798,6 +4798,8 @@ const char *wjn_get_node_theme_namespace_json(void)
         {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-amber","type":"color","default":"var(--wjn-theme-global-accent-secondary)","description":"Rack amber"},
         {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-danger","type":"color","default":"var(--wjn-theme-global-state-danger)","description":"Rack danger"},
         {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-success","type":"color","default":"var(--wjn-theme-global-state-success)","description":"Rack success"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-ext-disconnected","type":"color","default":"var(--wjn-theme-module-winjacknexus-patchbay-rack-danger)","description":"Rack EXT disconnected"},
+        {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-ext-connected","type":"color","default":"var(--wjn-theme-module-winjacknexus-patchbay-rack-success)","description":"Rack EXT connected"},
         {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-in","type":"color","default":"var(--wjn-theme-patchbay-node-port-audio-input-color)","description":"Rack in"},
         {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-out","type":"color","default":"var(--wjn-theme-patchbay-node-port-audio-output-color)","description":"Rack out"},
         {"name":"--wjn-theme-module-winjacknexus-patchbay-rack-plug","type":"color","default":"var(--wjn-theme-global-meter-level-label)","description":"Rack plug"},

@@ -673,6 +673,8 @@ C::setAppearance(nameEditor, C::Appearance::digital);
 
 ## 机架面板与参数读数
 
+接线盘主题命名空间 `--wjn-theme-module-winjacknexus-patchbay-` 的 `rack-ext-connected` 和 `rack-ext-disconnected` 是背面 EXT 指示灯的两个颜色项，分别默认引用同一命名空间的 `rack-success` 和 `rack-danger`。旧主题可直接继承。父子机架按同一外侧连接绘制。机架通过公共 `drawMarker` 应用当前外观，线缆悬停淡化复用 `rack-cable-unselected-opacity`。
+
 `ApplicationSettings::rackOpenInTabs() const noexcept` 返回所有子图共用的机架打开方式。`setRackOpenInTabs(bool)` 将偏好写入 `rackOpenMode`，值为 `tab` 或 `window`，变化时发出 `rackOpenInTabsChanged(bool)`。默认及未知值使用标签页。机架视图按完整子图路径复用，偏好只影响新开的视图。独立窗口和公共 `TabField` 内的页面分别保留正反面及滚动位置。
 
 公共 `UI::Controls::RackStyle` 提供两项绘制方法，调用后恢复画笔状态。

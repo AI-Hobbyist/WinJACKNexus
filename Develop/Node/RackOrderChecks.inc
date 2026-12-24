@@ -50,25 +50,102 @@
                 expect(item->opacity() == original, "graph opacity restored");
     }
 
+    void noCabinetScroll()
+    {
+        for (auto *bar : rack->findChildren<QScrollBar *>("rack.vertical"))
+            expect(!bar->isVisible(), "complete rack panels need no vertical scrollbar");
+    }
+
+    QAbstractButton *visibleChildEntry(const Id &context)
+    {
+        for (auto *button : rack->findChildren<QAbstractButton *>("rack.enterChild"))
+            if (button->isVisible() && button->property("rack.context").toString().toStdString() == context)
+                return button;
+        return nullptr;
+    }
+
+    void cableAboveControl(int stride)
+    {
+        auto *layer = rack->findChild<QWidget *>("rack.cables");
+        auto *button = visibleChildEntry(voice->sceneContext().id);
+        expect(layer && layer->isVisible() && layer->testAttribute(Qt::WA_TransparentForMouseEvents) &&
+                   button && button->isVisible(),
+               "rear cable layer passes input through to controls");
+        const QPoint clear(240, 96);
+        auto *window = rack->windowHandle();
+        expect(window && window->isExposed(), "target the visible rack for native pointer routing");
+        QTest::mouseMove(window, clear);
+        settle();
+        const auto original = capture(rack, "rack-group-wiring");
+        const auto dpr = rack->devicePixelRatioF();
+        const auto color = UI::Controls::RackStyle(*rack).cableAudio.rgb();
+        const auto findWire = [&](int x) {
+            for (int y = 172; y < rack->height() - 80; ++y)
+                if (original.pixelColor(QPoint(x, y) * dpr).rgb() == color)
+                    return QPoint(x, y);
+            return QPoint();
+        };
+        // Put an existing rack button across the one lead spanning this gap, so its
+        // intersection doesn't depend on a particular skin's button spacing.
+        const auto crossing = findWire(stride + 5);
+        const auto nearby = findWire(stride - 26);
+        expect(!crossing.isNull() && !nearby.isNull(), "audio cable crosses the cabinet gap");
+        const auto other = center(endpoint(root, port(root, split, true, 0)));
+        const QRect otherPlug((other - QPoint(6, 6)) * dpr, QSize(12, 12) * dpr);
+        const auto position = button->pos();
+        button->move(crossing - button->rect().center());
+        const auto covered = capture(rack, "rack-cable-over-control");
+        expect(covered.pixelColor(crossing * dpr).rgb() == color && rack->childAt(crossing) == button,
+               "cable painted above the button while the button receives input");
+        QTest::mouseMove(window, crossing);
+        settle();
+        const auto hovered = capture(rack, "rack-cable-hover-control");
+        const auto faded = hovered.pixelColor(nearby * dpr);
+        report(QString("CABLE button=(%1,%2) lead=%3 hover=%4")
+                   .arg(crossing.x())
+                   .arg(crossing.y())
+                   .arg(QColor(color).name(), faded.name()));
+        expect(faded.rgb() != color && faded.rgb() != UI::Controls::RackStyle(*rack).cableHover.rgb(),
+               "hovering the button fades the crossing cable instead of highlighting it");
+        expect(hovered.copy(otherPlug) == covered.copy(otherPlug), "other connections retain their color");
+        QTest::mousePress(window, Qt::LeftButton, {}, crossing);
+        expect(button->isDown(), "mouse press reaches the button behind the cable");
+        QTest::mouseRelease(window, Qt::LeftButton, {}, clear);
+        QTest::mouseMove(window, clear);
+        settle();
+        const auto restored = capture(rack, "rack-cable-restored");
+        expect(restored.pixelColor(nearby * dpr).rgb() == color, "leaving the control restores its cable");
+        button->move(position);
+        report("PASS foreground cables, control hit testing, selective hover transparency and restoration");
+    }
+
     void rackGroup()
     {
+        session->refresh();
+        const auto existing = session->wires().size();
         root = addCabinet(main, QStringLiteral("舞台"));
         voice = addCabinet(root, QStringLiteral("录音"));
+        auto *sibling = addCabinet(root, QStringLiteral("返送"));
+        expect(sibling->addInterfaceNode("midi_out", {}), "single MIDI output on the return box");
         const auto context = root->sceneContext().id;
         sum = insert(root, "mod_signal_sum");
         split = insert(root, "mod_signal_splitter");
         wire(root, boundary(root, "audio_in", 0), port(root, split, false, 0));
         wire(root, port(root, split, true, 0), port(root, sum, false, 0));
         wire(root, port(root, sum, true, 0), boundary(voice, "audio_in", 0));
+        wire(root, boundary(sibling, "midi_out", 0), boundary(voice, "midi_in", 0));
         for (int n = 2; n < 20; ++n)
             expect(voice->addInterfaceNode("audio_in", {}), "expand nested I/O");
         showRack(context, 1408, 440);
         const auto original = session->wires();
         auto *scroll = rack->findChild<QScrollBar *>("rack.horizontal");
-        expect(scroll && scroll->maximum() && original.size() == 3, "grouped rack wiring");
+        expect(scroll && scroll->maximum() && original.size() == existing + 4, "grouped rack wiring");
         const UI::Controls::RackStyle style(*rack);
-        scroll->setValue(style.normalWidth + style.gap);
+        const int stride = style.normalWidth + style.gap;
+        // At the minimum height, load, audio in, MIDI in and audio out each need a cabinet.
+        scroll->setValue(4 * stride);
         settle();
+        noCabinetScroll();
         auto handle = [&](const Id &id) -> QToolButton * {
             for (auto *button : rack->findChildren<QToolButton *>("rack.handle"))
                 if (button->isVisible() && button->property("rack.client").toString().toStdString() == id)
@@ -80,20 +157,63 @@
         expect(first.x() < handle(split)->x(), "short viewport continues devices horizontally");
         QTest::mousePress(handle(split), Qt::LeftButton);
         mouse(QEvent::MouseMove, first);
-        mouse(QEvent::MouseButtonRelease, first);
+        QTest::mouseRelease(rack, Qt::LeftButton, {}, first);
         settle();
         expect(handle(split)->x() < handle(sum)->x() &&
                    main->rackLayout().cabinets.at(context).order == std::vector<Id>{split, sum} &&
                    session->wires() == original, "cross-column drag preserves wiring");
         capture(rack, "rack-group-drag");
         rack->resize(1408, 740);
-        scroll->setValue(0);
+        scroll->setValue(stride);
         settle();
         expect(handle(split)->x() > style.normalWidth && handle(split)->y() < handle(sum)->y(),
                "I/O stays separate after resizing");
+        scroll->setValue(2 * stride);
+        settle();
+        capture(rack, "rack-group-child");
+        auto *enter = visibleChildEntry(voice->sceneContext().id);
+        expect(enter && enter->x() > style.normalWidth && handle(sum)->x() < style.normalWidth,
+               "the child stage box gets a dedicated cabinet after the effects");
+        noCabinetScroll();
         rack->setRear(true);
+        scroll->setValue(stride);
         settle(420);
-        capture(rack, "rack-group-wiring");
+        const auto childFirst = endpoint(root, boundary(voice, "audio_in", 0));
+        const auto childLast = endpoint(root, boundary(voice, "audio_out", 1));
+        expect(center(childFirst).x() > style.normalWidth && !rack->socketCenter(childLast),
+               "child EXT begins in its own cabinet and continues beyond the viewport");
+        cableAboveControl(stride);
+        expect(rack->reveal(childLast), "locate the continued child EXT by its original ID");
+        scroll->setValue(2 * stride);
+        settle();
+        expect(center(childLast).x() > center(childFirst).x(), "the child box spans two cabinets");
+        noCabinetScroll();
+        capture(rack, "rack-group-child-rear");
+        rack->resize(1408, 840);
+        scroll->setValue(scroll->maximum());
+        settle();
+        const auto siblingFirst = endpoint(root, boundary(sibling, "audio_in", 0));
+        expect(center(siblingFirst).x() > center(childFirst).x() + style.normalWidth &&
+                   center(childFirst).y() == center(siblingFirst).y(),
+               "two immediate children have distinct cabinets starting at the same height");
+        const auto backs = capture(rack, "rack-group-siblings-rear");
+        expectExtLamp(rack, backs, childFirst, style.success);
+        expectExtLamp(rack, backs, siblingFirst, style.danger);
+        expectExtLamp(rack, backs, endpoint(root, boundary(sibling, "midi_in", 0)), style.danger);
+        expectExtLamp(rack, backs, endpoint(root, boundary(sibling, "midi_out", 0)), style.success);
+        expectExtLamp(rack, backs, endpoint(root, boundary(voice, "midi_in", 0)), style.success);
+        expectExtLamp(rack, backs, childLast, style.danger);
+        rack->setRear(false);
+        scroll->setValue(scroll->maximum());
+        settle();
+        std::set<Id> visibleChildren;
+        for (auto *button : rack->findChildren<QAbstractButton *>("rack.enterChild"))
+            if (button->isVisible())
+                visibleChildren.insert(button->property("rack.context").toString().toStdString());
+        expect(visibleChildren == std::set<Id>{voice->sceneContext().id, sibling->sceneContext().id},
+               "each visible front box enters its own child");
+        noCabinetScroll();
+        capture(rack, "rack-group-siblings-front");
         showRack(voice->sceneContext().id, 1408, 440);
         rack->setRear(true);
         settle();
@@ -108,6 +228,151 @@
         settle();
         expect(rack->target() == voice->sceneContext().id && session->wires() == original,
                "nested group retains routing and identity");
+        effectCabinets();
+    }
+
+    void effectCabinets()
+    {
+        const auto context = voice->sceneContext().id;
+        const auto compressor = insert(voice, "mod_compressor");
+        const auto lab = insert(voice, "mod_stereo_lab");
+        wire(voice, boundary(voice, "audio_in", 0), port(voice, compressor, false, 0));
+        wire(voice, port(voice, compressor, true, 0), port(voice, lab, false, 0));
+        wire(voice, port(voice, lab, true, 0), boundary(voice, "audio_out", 0));
+        session->refresh();
+        const auto original = session->wires();
+        const auto instances = host.loadedModuleNodes_.size();
+        const auto saved = main->rackLayout().cabinets;
+        auto *scroll = rack->findChild<QScrollBar *>("rack.horizontal");
+        expect(scroll && rack->target() == context, "effect rack for the nested graph");
+        const auto resizeTo = [&](int height) {
+            rack->resize(1408, height);
+            settle();
+            scroll->setValue(scroll->maximum());
+            settle();
+            noCabinetScroll();
+        };
+        const auto gain = [&] {
+            return qobject_cast<QSlider *>(rackControl(lab, "rack.parameter", "gain"));
+        };
+        // The node panel is 296 px high. It fits a fresh cabinet exactly,
+        // even though the preceding compressor occupies the previous one.
+        resizeTo(460);
+        expect(gain() && gain()->mask().isEmpty() &&
+                   rackControl(compressor, "rack.handle")->x() < rackControl(lab, "rack.handle")->x(),
+               "an intact effect moves to a new cabinet before mapping is considered");
+        const int before = gain()->value();
+        const auto continued = capture(rack, "rack-effects-continued");
+        const auto muted = UI::Controls::RackStyle(*rack).muted.rgb();
+        const auto hasFreeCaption = [&](const Id &id) {
+            const auto left = rackControl(id, "rack.handle")->x() + 12;
+            const auto top = rack->height() - UI::Controls::RackStyle::status - 32 - 37;
+            const auto ratio = rack->devicePixelRatioF();
+            for (int y = top; y < top + 24; ++y)
+                for (int x = left; x < left + 94; ++x)
+                    if (continued.pixelColor(QPoint(x, y) * ratio).rgb() == muted)
+                        return true;
+            return false;
+        };
+        expect(hasFreeCaption(compressor) && !hasFreeCaption(lab),
+               "free-space captions belong only to the unoccupied portion of each cabinet");
+        resizeTo(459);
+        auto *mapped = dial(lab, "gain");
+        expect(mapped->mask().isEmpty() && rackControl(lab, "rack.mapping", "gain") &&
+                   rackControl(lab, "rack.addKnob") && main->rackLayout().cabinets == saved,
+               "one pixel below full height uses VST mappings without editing the project");
+        QTest::keyClick(mapped, Qt::Key_Up);
+        settle();
+        capture(rack, "rack-effect-mapping");
+        auto *editor = openRackEditor(lab, "stereoLab.editor");
+        auto *editorGain = dynamic_cast<Knob *>(editor->findChild<QWidget *>("gain"));
+        expect(editorGain && editorGain->value() > 0, "native GUI uses the value written by the mapping");
+        capture(editor, "rack-effect-custom-gui");
+        rack->raise();
+        rack->activateWindow();
+        resizeTo(660);
+        expect(gain() && gain()->value() > before &&
+                   rackControl(compressor, "rack.handle")->x() == rackControl(lab, "rack.handle")->x(),
+               "the original fader shows the mapping edit when both effects fit together");
+        expect(main->rackLayout().cabinets == saved && host.loadedModuleNodes_.size() == instances &&
+                   session->wires() == original,
+               "adaptive mappings preserve saved layouts, instances and connections");
+        capture(rack, "rack-effect-restored");
+        report("PASS independent stage boxes, whole-effect continuation, automatic VST mappings and gain");
+        panelOnlyEditor();
+    }
+
+    QWidget *openRackEditor(const Id &client, const QString &name)
+    {
+        auto *button = rackControl(client, "rack.editor");
+        expect(button->isEnabled(), "the device has an editor or a front panel");
+        QTest::mouseClick(button, Qt::LeftButton);
+        settle(150);
+        for (auto *window : QApplication::topLevelWidgets())
+            if (window->objectName() == name && window->isVisible())
+            {
+                expect(window->isWindow() && !window->isModal() && QTest::qWaitForWindowExposed(window),
+                       "independent nonmodal device window");
+                return window;
+            }
+        expect(false, "the expected device window opened");
+        return nullptr;
+    }
+
+    void panelOnlyEditor()
+    {
+        // Real VIRT DLL with the Stereo Lab grid and processor, without a window hook.
+        showGraph(voice);
+        const auto count = host.loadedModuleNodes_.size();
+        QTreeWidgetItem descriptor;
+        descriptor.setData(0, Qt::UserRole,
+                           QCoreApplication::applicationDirPath() +
+                               "/tests/node-v4/wjn_rack_panel_fixture.dll");
+        tree->itemDoubleClicked(&descriptor, 0);
+        settle();
+        expect(host.loadedModuleNodes_.size() == count + 1 &&
+                   !host.loadedModuleNodes_.back()->hasCustomGui(),
+               "panel-only module loaded without a GUI capability");
+        const auto id = host.loadedModuleNodes_.back()->clientId();
+        const auto context = voice->sceneContext().id;
+        session->refresh();
+        const auto model = parameterModel(voice, id);
+        expect(model.panel && !model.editor && model.panel->rows == 2,
+               "panel descriptor is independent of the node GUI flag");
+        const auto saved = main->rackLayout().cabinets;
+        const auto wires = session->wires();
+        rack->resize(1408, 440);
+        rack->raise();
+        rack->activateWindow();
+        settle();
+        auto *scroll = rack->findChild<QScrollBar *>("rack.horizontal");
+        scroll->setValue(scroll->maximum());
+        settle();
+        noCabinetScroll();
+        auto *mapped = dial(id, "gain");
+        auto *panel = openRackEditor(id, "rack.frontPanelWindow");
+        QSlider *fader = nullptr;
+        for (auto *slider : panel->findChildren<QSlider *>("rack.parameter"))
+            if (slider->isVisible() && slider->property("rack.parameter").toString() == "gain")
+                fader = slider;
+        expect(
+            mapped->isVisible() && fader && fader->orientation() == Qt::Vertical &&
+                fader->mask().isEmpty() && panel->findChildren<QWidget *>("rack.parameter").size() == 7 &&
+                !panel->findChild<QWidget *>("rack.editor") && !panel->findChild<QWidget *>("rack.chooser"),
+            "original complete grid opens separately while the rack stays mapped");
+        const auto value = mapped->value();
+        QTest::keyClick(fader, Qt::Key_Up);
+        expect(QTest::qWaitFor([&] { return mapped->value() > value; }, 1000),
+               "standalone panel writes reach the rack mapping");
+        const int edited = fader->value();
+        QTest::keyClick(mapped, Qt::Key_Down);
+        expect(QTest::qWaitFor([&] { return fader->value() < edited; }, 1000),
+               "the rack mapping writes back to the same panel");
+        capture(panel, "rack-effect-panel-only");
+        expect(host.loadedModuleNodes_.size() == count + 1 && session->wires() == wires &&
+                   main->rackLayout().cabinets == saved && !session->device(context, id)->layout.custom,
+               "opening a full panel creates no audio instance, cable or manual mapping");
+        report("PASS native GUI priority and detached full panel with two-way parameter feedback");
     }
 
     void deviceOrder()

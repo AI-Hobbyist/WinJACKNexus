@@ -306,13 +306,104 @@ void RackWindow::Impl::paintCable(QPainter &p, const Cable &cable, QColor color,
     p.restore();
 }
 
+QRect RackWindow::Impl::hoveredControlRect() const
+{
+    if (!rear || frontPanelTarget || moving || (drag && drag->moved) || !q->isVisible() || !hoverPosition)
+        return {};
+    const QPoint pos = *hoverPosition;
+    const QRect area = viewport();
+    if (!area.contains(pos))
+        return {};
+    if (QWidget *child = q->childAt(pos))
+    {
+        QWidget *control = child;
+        while (control->parentWidget() && control->parentWidget() != q)
+            control = control->parentWidget();
+        if (control != cableLayer && control != horizontal && control != listButton &&
+            control != addButton && control != frontButton && control != rearButton &&
+            control != graphButton && placed.contains(control))
+        {
+            QRect rect = control->geometry();
+            if (!control->mask().isEmpty())
+                rect = control->mask().boundingRect().translated(rect.topLeft());
+            rect = rect.intersected(area);
+            if (!rect.isEmpty())
+                return rect;
+        }
+    }
+    const int jackRadius = qCeil(style.socketRadius) + 2;
+    for (const auto &[key, jack] : jacks)
+    {
+        if (!jack.visible || !jack.viewport.contains(pos))
+            continue;
+        const QRect socketRect(jack.center.x() - jackRadius, jack.center.y() - jackRadius, 2 * jackRadius,
+                               2 * jackRadius);
+        if (socketRect.contains(pos))
+            return socketRect.intersected(jack.viewport).intersected(area);
+        if (jack.jackOffset > 0)
+        {
+            const QRect indicator = QRect(jack.center.x() - 6, jack.center.y() - 25, 12, 12)
+                                        .intersected(jack.viewport)
+                                        .intersected(area);
+            if (indicator.contains(pos))
+                return indicator;
+        }
+        if (jack.hasCaption)
+        {
+            const QRect caption = jack.captionRect().intersected(jack.viewport).intersected(area);
+            if (caption.contains(pos))
+                return caption;
+        }
+    }
+    return {};
+}
+
+bool RackWindow::Impl::leadOccludes(const Lead &lead, const QRectF &target) const
+{
+    if (target.isEmpty() || !lead.visible)
+        return false;
+    const auto &path = lead.cable.path();
+    const qreal strokeWidth = physical ? style.cableWidth * 1.52 : style.cableWidth;
+    const qreal margin = strokeWidth * 0.5 + 1.0;
+    if (path.boundingRect().adjusted(-margin, -margin, margin, margin).intersects(target))
+    {
+        QPainterPathStroker stroker;
+        stroker.setWidth(strokeWidth);
+        stroker.setCapStyle(Qt::RoundCap);
+        stroker.setJoinStyle(Qt::RoundJoin);
+        if (stroker.createStroke(path).intersects(target))
+            return true;
+    }
+    const auto plugHits = [&](const End &end) {
+        if (!end.plugged)
+            return false;
+        const qreal r = style.plugRadius;
+        QPainterPath head;
+        head.addEllipse(end.center, r, r);
+        if (head.intersects(target))
+            return true;
+        QPainterPath boot;
+        boot.moveTo(end.center);
+        boot.lineTo(end.sleeve);
+        QPainterPathStroker stroker;
+        stroker.setWidth(std::max(style.cableWidth * 1.3, r * 0.92));
+        stroker.setCapStyle(Qt::RoundCap);
+        return stroker.createStroke(boot).intersects(target);
+    };
+    return plugHits(lead.from) || plugHits(lead.to);
+}
+
 void RackWindow::Impl::drawWires(QPainter &p)
 {
     rebuildWires();
     const std::optional<WireId> pulled = drag && drag->moved && !drag->angle && drag->existing
                                              ? std::optional(identityOf(*drag->existing))
                                              : std::nullopt;
-    const auto draw = [&](QPainter &out, const WireId &id, const Lead &lead) {
+    const QRect occludedRect = hoveredControlRect();
+    const QRectF occludedArea(occludedRect);
+    const qreal baseOpacity = p.opacity();
+    const qreal fadedOpacity = baseOpacity * style.cableUnselectedOpacity;
+    const auto draw = [&](QPainter &out, const WireId &id, const Lead &lead, bool fade = false) {
         if (!lead.visible)
             return;
         const bool pulling = pulled == id;
@@ -321,38 +412,53 @@ void RackWindow::Impl::drawWires(QPainter &p)
                            : hot == id      ? (lead.midi ? style.cableMidiHover : style.cableHover)
                            : lead.midi      ? style.cableMidi
                                             : style.cableAudio;
+        if (fade)
+        {
+            out.save();
+            out.setOpacity(fadedOpacity);
+        }
         paintCable(out, lead.cable, pulling ? style.cableMuted : color, pulling || lead.offline, lead.muted);
         if (!pulling)
         {
             paintPlug(out, lead.from, color);
             paintPlug(out, lead.to, color);
         }
+        if (fade)
+            out.restore();
     };
     const bool isolate = selected && leads.contains(*selected) && leads.at(*selected).visible;
-    const auto opacity = p.opacity() * (isolate ? style.cableUnselectedOpacity : 1.0);
-    if (resting.selected != selected || resting.hot != hot || resting.pulled != pulled)
+    const auto opacity = isolate ? fadedOpacity : baseOpacity;
+    if (resting.selected != selected || resting.hot != hot || resting.pulled != pulled ||
+        resting.occluded != occludedRect)
     {
         resting.dirty = true;
         resting.selected = selected;
         resting.hot = hot;
         resting.pulled = pulled;
+        resting.occluded = occludedRect;
     }
     if (!leads.empty())
         resting.paint(p, viewport(), opacity, [&](QPainter &layer) {
             for (const auto &[id, lead] : leads)
                 if (selected != id && hot != id && !lead.cable.moving())
-                    draw(layer, id, lead);
+                    draw(layer, id, lead, !isolate && leadOccludes(lead, occludedArea));
         });
     p.save();
     p.setOpacity(opacity);
     for (const auto &[id, lead] : leads)
         if (selected != id && hot != id && lead.cable.moving())
-            draw(p, id, lead);
+            draw(p, id, lead, !isolate && leadOccludes(lead, occludedArea));
     if (hot && selected != hot && leads.contains(*hot))
-        draw(p, *hot, leads.at(*hot));
+    {
+        const auto &lead = leads.at(*hot);
+        draw(p, *hot, lead, !isolate && leadOccludes(lead, occludedArea));
+    }
     p.restore();
     if (isolate)
-        draw(p, *selected, leads.at(*selected));
+    {
+        const auto &lead = leads.at(*selected);
+        draw(p, *selected, lead, leadOccludes(lead, occludedArea));
+    }
     if (moving)
         return;
     if (drag && drag->moved && !drag->angle)

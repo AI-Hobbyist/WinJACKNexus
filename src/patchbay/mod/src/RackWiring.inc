@@ -409,7 +409,8 @@ void RackWindow::Impl::updateMove(double seconds)
     int line = area.top() - bar->value();
     for (const auto &strip : strips)
     {
-        if (strip.key.context != moving->context || strip.io() || strip.segment || strip.key == *moving)
+        if (strip.key.context != moving->context || strip.io() || strip.stageBox() || strip.segment ||
+            strip.key == *moving)
             continue;
         if (strip.cabinet < destination)
         {
@@ -418,7 +419,9 @@ void RackWindow::Impl::updateMove(double seconds)
         }
         if (strip.cabinet > destination)
             break;
-        const int height = deviceHeight(strip.key.context, *strip.device, strip.segments);
+        const int height = found->deviceIndex >= 0
+                               ? found->length
+                               : deviceHeight(strip.key.context, *strip.device, strip.segments);
         line = strip.rect.top();
         if (pointer.y() < line + height / 2)
             break;

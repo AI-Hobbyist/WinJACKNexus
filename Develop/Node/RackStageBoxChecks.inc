@@ -27,6 +27,13 @@
             report("THEME " + themeFile);
         }
 
+        if (QApplication::arguments().contains("--rack-group"))
+        {
+            settings.setRackOpenInTabs(false);
+            settings.setRackAppearance(UI::ApplicationSettings::RackAppearance::digital);
+            rackGroup();
+            return;
+        }
         const auto channels = Rack::PortRow::separate(612, 2, 33, 84, 24);
         expect(channels.size() == 4 && channels[0].input.count == 2 && !channels[0].output.count &&
                    channels[1].output.first == 0 && channels[1].output.count == 16 &&
@@ -66,6 +73,31 @@
             stageBoxTabs();
         }
         stageBoxPorts();
+        if (!externalOnly)
+            rackGroup();
+    }
+
+    void expectExtLamp(Rack::RackWindow *page, const QImage &frame, const Endpoint &pin,
+                       const QColor &expected)
+    {
+        const auto jack = page->socketCenter(pin);
+        expect(page->rear() && jack, "visible EXT socket for rear indicator");
+        const auto point = page->mapTo(page->window(), *jack - QPoint(0, 19)) * page->devicePixelRatioF();
+        // The shared hardware lens shades the center. Its clear band is just
+        // above that center. The digital marker has an unshaded solid fill.
+        const bool lens = UI::ApplicationSettings::instance().rackAppearance() ==
+                          UI::ApplicationSettings::RackAppearance::hardware;
+        const auto actual = frame.pixelColor(point - QPoint(0, lens ? 1 : 0));
+        const int error =
+            std::max({qAbs(actual.red() - expected.red()), qAbs(actual.green() - expected.green()),
+                      qAbs(actual.blue() - expected.blue())});
+        const bool matches = error <= (lens ? 3 : 0);
+        if (!matches)
+            report(QString("EXT (%1,%2) expected %3 got %4")
+                       .arg(point.x())
+                       .arg(point.y())
+                       .arg(expected.name(), actual.name()));
+        expect(matches, "external connection indicator centered above its jack");
     }
 
     void connectFromChild(Rack::RackWindow *child)
@@ -77,6 +109,11 @@
         expect(child->reveal(outside) && child->socketCenter(inside) == child->socketCenter(outside),
                "the child exposes its parent port on its own EXT jack");
         const auto point = *child->socketCenter(outside);
+        const auto next = endpoint(root, boundary(voice, "audio_in", 1));
+        const UI::Controls::RackStyle style(*child);
+        const auto initial = capture(child->window(), "stage-box-parent-free");
+        expectExtLamp(child, initial, outside, style.danger);
+        expectExtLamp(child, initial, next, style.success);
         QTimer::singleShot(140, child, [&] {
             auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
             expect(menu && menu->isVisible(), "child EXT opens native connection menu");
@@ -111,12 +148,36 @@
                "child EXT selection writes the actual edge on its immediate parent canvas");
         expect(session->connection(inside) && *session->connection(inside) == original,
                "parent change leaves the child processor connected");
-        capture(child->window(), "stage-box-parent-connected");
+        expectExtLamp(child, capture(child->window(), "stage-box-parent-connected"), outside,
+                      style.success);
         expect(root->editConnection(source.port, outside.port, false), "disconnect from the parent graph");
         settle();
         expect(!session->connection(outside) && session->connection(inside) &&
                    *session->connection(inside) == original,
                "parent edit frees only the outside of EXT");
+        const auto disconnected = capture(child->window(), "stage-box-parent-disconnected");
+        expectExtLamp(child, disconnected, outside, style.danger);
+        expectExtLamp(child, disconnected, next, style.success);
+        report("PASS child EXT lamps follow parent edits independently of the inside lead");
+        auto *core = UI::ThemeManager::installedThemeCore();
+        const QString prefix = "--wjn-theme-module-winjacknexus-patchbay-rack-ext-";
+        if (!core->snapshot()->value(prefix + "connected").isEmpty())
+        {
+            QString error;
+            expect(core->setOverride(prefix + "connected", style.accent.name(), {}, &error) &&
+                       core->setOverride(prefix + "disconnected", style.amber.name(), {}, &error),
+                   "independent EXT lamp color overrides");
+            settle();
+            const auto custom = capture(child->window(), "stage-box-lamps-theme-test");
+            expectExtLamp(child, custom, outside, style.amber);
+            expectExtLamp(child, custom, next, style.accent);
+            const UI::Controls::RackStyle current(*child);
+            expect(current.danger == style.danger && current.success == style.success &&
+                       core->removeOverride(prefix + "connected") &&
+                       core->removeOverride(prefix + "disconnected"),
+                   "custom lamp colors leave the rest of the rack unchanged");
+            report("PASS live theme overrides on the open child rack");
+        }
         child->setRear(false);
         settle();
         report("PASS child EXT selection writes directly into the parent node graph");
@@ -197,6 +258,10 @@
                "rear stage box opens the direct child in its own tab");
         capture(pages, "stage-box-nested");
         connectFromChild(second);
+        auto *childScroll = second->findChild<QScrollBar *>("rack.horizontal");
+        expect(childScroll, "horizontal navigation to the dedicated child cabinet");
+        childScroll->setValue(childScroll->maximum());
+        settle();
         click(second, "rack.enterChild", spaceId);
         auto *third = dynamic_cast<Rack::RackWindow *>(pages->currentWidget());
         expect(third && third->target() == spaceId && pages->count() == 3 &&
@@ -304,18 +369,49 @@
             settle(digital ? 5500 : 1100);
             capture(rack, digital ? "stage-box-32x16-digital" : "stage-box-32x16-hardware");
         }
-        QScrollBar *bar = nullptr;
-        for (auto *candidate : rack->findChildren<QScrollBar *>("rack.vertical"))
-            if (candidate->isVisible() && candidate->maximum() > 0)
-                bar = candidate;
-        expect(bar && bar->maximum() > 0, "additional interface banks scroll below the load panel");
-        bar->setValue(bar->maximum());
+        const UI::Controls::RackStyle style(*rack);
+        const int stride = style.normalWidth + style.gap;
+        auto *scroll = rack->findChild<QScrollBar *>("rack.horizontal");
+        expect(scroll && scroll->maximum() >= 2 * stride,
+               "separate I/O continuations before the compressor");
+        scroll->setValue(stride);
         settle();
+        noCabinetScroll();
         capture(rack, "stage-box-outputs");
+
+        // At 596 available pixels the last 196 px face fits without a trailing gutter.
+        const auto wires = session->wires();
+        rack->resize(1408, 760);
+        scroll->setValue(0);
+        settle();
+        const auto expectColumns = [&](int columns) {
+            expect(scroll->maximum() == columns * stride + style.gap - rack->width(),
+                   "exact cabinet count for the available height");
+            noCabinetScroll();
+        };
+        expectColumns(3);
+        capture(rack, "stage-box-front-cabinets");
+        rack->resize(1408, 759);
+        settle();
+        expectColumns(4);
+        rack->setRear(true);
+        rack->resize(1408, 480);
+        settle();
+        expectColumns(4);
+        const auto first = center(endpoint(root, boundary(root, "audio_in", 0)));
+        const auto last = center(endpoint(root, boundary(root, "audio_in", 31)));
+        const auto midi = center(endpoint(root, boundary(root, "midi_in", 0)));
+        expect(last.y() > first.y() && midi.x() > first.x() + style.normalWidth && midi.y() == first.y(),
+               "rear banks continue at the top of the adjacent cabinet");
+        capture(rack, "stage-box-rear-cabinets");
+        const auto lastOut = endpoint(root, boundary(root, "midi_out", 0));
+        expect(rack->reveal(lastOut) && rack->socketCenter(lastOut), "last MIDI output remains reachable");
+        rack->setRear(false);
         rack->resize(480, 520);
+        scroll->setValue(0);
         settle();
-        bar->setValue(bar->maximum());
-        settle();
+        noCabinetScroll();
         capture(rack, "stage-box-small");
-        report("PASS window preference and 32x16 stage box");
+        expect(session->wires() == wires, "resizing and flipping leave the actual graph untouched");
+        report("PASS 32x16 I/O cabinets, exact fit and one-pixel overflow, front and rear");
     }

@@ -32,6 +32,7 @@ class MOD_PATCHBAY_API RackWindow final : public UI::AnimatedWidget
     bool eventFilter(QObject *, QEvent *) override;
 
   private:
+    RackWindow(Session *session, const Id &context, const Id &device);
     struct Impl;
     std::unique_ptr<Impl> d;
 };

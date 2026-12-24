@@ -29,11 +29,13 @@
 #include <QHBoxLayout>
 #include <QVBoxLayout>
 #include <QHelpEvent>
+#include <QHoverEvent>
 #include <QKeyEvent>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPainterPathStroker>
 #include <QPixmap>
 #include <QScreen>
 #include <QRegularExpression>
@@ -81,6 +83,7 @@ struct Column
     QRect content;
     C::ScrollBarField *vertical{};
     int occupied{};
+    int deviceIndex = -1;
 };
 
 struct Bank
@@ -155,9 +158,10 @@ struct Jack
     int captionWidth{};
     bool hasCaption = true;
     int column{};
+    int jackOffset{};
     QRect captionRect() const
     {
-        return {center.x() - captionWidth / 2, center.y() - 34, captionWidth, 18};
+        return {center.x() - captionWidth / 2, center.y() - 34 - jackOffset, captionWidth, 18};
     }
 };
 
@@ -290,6 +294,8 @@ struct RackWindow::Impl
     RackWindow *q;
     QPointer<Session> session;
     Style style;
+    QColor extDisconnectedColor;
+    QColor extConnectedColor;
     std::vector<Cabinet> cabinets;
     std::vector<Column> columns;
     std::vector<Strip> strips;
@@ -361,14 +367,17 @@ struct RackWindow::Impl
     struct RestingCables : Layer
     {
         std::optional<WireId> selected, hot, pulled;
+        QRect occluded;
     } resting;
     std::optional<Endpoint> focused, over;
+    std::optional<QPoint> hoverPosition;
     std::optional<CableDrag> drag;
     QPoint pointer;
     double panDistance{};
     bool geometryChanged = true;
     C::ScrollBarField *horizontal{};
     C::IconActionButton *listButton{}, *addButton{}, *frontButton{}, *rearButton{}, *graphButton{};
+    UI::PaintableWidget *cableLayer{};
     Id current;
     int currentIndex = -1;
     uint64_t revision = std::numeric_limits<uint64_t>::max();
@@ -382,6 +391,9 @@ struct RackWindow::Impl
     QString status;
     QElapsedTimer notice;
     QElapsedTimer elapsed;
+    std::optional<Key> frontPanelTarget;
+    std::optional<Device> frontPanelDevice;
+    std::map<Key, QPointer<RackWindow>> frontPanels;
     std::optional<Key> moving;
     QPoint moveStart;
     int moveIndex = -1;
@@ -418,10 +430,25 @@ struct RackWindow::Impl
         q->update();
     }
     void setup();
+    void setupToolbar();
     void synchronize();
+    void synchronizeFrontPanel();
     void localize();
     void layout();
+    void layoutFrontPanel();
+    void paintFrontPanel(QPainter &p);
+    void openEditor(const Key &key);
+    void openFrontPanel(const Key &key);
+    void closeFrontPanels();
     static constexpr int panelRowHeight = 5 * Style::pitch;
+    bool usesNodePanel(const PanelModel &model) const
+    {
+        if (frontPanelTarget)
+            return model.panel.has_value();
+        return !rear && model.panel &&
+               Style::pluginHeight + (model.panel->rows - 1) * panelRowHeight <=
+                   bottom() - top() - Style::heading;
+    }
     int deviceHeight(const Id &context, const Device &device, int count) const;
     void discoverPanels();
     void placeDevice(const Cabinet &cabinet, const Device &device, int cabinetIndex, int index,
@@ -432,6 +459,8 @@ struct RackWindow::Impl
     static constexpr int rearPowerRole = 54;
     static constexpr int panelCaptionRole = 55;
     static constexpr int panelReadoutRole = 56;
+    static constexpr int panelControlRole = 57;
+    static constexpr int panelScrollRole = 58;
     const Parameter *bypass(const Key &key) const;
     bool powered(const Strip &strip) const;
     void switchPower(const Key &key, bool on);
@@ -469,6 +498,8 @@ struct RackWindow::Impl
     QString explain(const Endpoint &port) const;
     QString reject(const Endpoint &a, const Endpoint &b) const;
     void focusSocket(const Endpoint &key);
+    QRect hoveredControlRect() const;
+    bool leadOccludes(const Lead &lead, const QRectF &target) const;
     void drawWires(QPainter &p);
     void advanceWires(double seconds);
     void startMove(const Key &key, QPoint origin);
@@ -554,6 +585,41 @@ struct RackWindow::Impl
             q->update();
         }
     }
+
+    class CableLayer final : public UI::PaintableWidget
+    {
+      public:
+        explicit CableLayer(Impl *owner) : UI::PaintableWidget(owner->q), owner_(owner)
+        {
+            setObjectName("rack.cables");
+            setFocusPolicy(Qt::NoFocus);
+            setAttribute(Qt::WA_TransparentForMouseEvents, true);
+            usePanelBackground(this);
+            hide();
+        }
+
+      protected:
+        void paintContent(QPainter &p) override
+        {
+            // Qt may paint synchronously while placing visible child widgets;
+            // wait until layout finishes and triggers the normal refresh.
+            if (!owner_ || !owner_->session || owner_->layingOut || !owner_->rear ||
+                owner_->frontPanelTarget)
+                return;
+            owner_->synchronize();
+            const auto area = owner_->viewport();
+            if (area.isEmpty())
+                return;
+            p.setRenderHint(QPainter::Antialiasing);
+            const C::PaintAppearance finish(p, owner_->q);
+            p.translate(-area.topLeft());
+            p.setOpacity(UI::ThemeBackground::componentOpacity("patchbay"));
+            owner_->drawWires(p);
+        }
+
+      private:
+        Impl *owner_{};
+    };
 };
 
 #include "RackControls.inc"
@@ -580,6 +646,7 @@ RackWindow::RackWindow(Session *session, const Id &context, QWidget *owner)
     setObjectName("patchbay.rack");
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
+    setAttribute(Qt::WA_Hover, true);
     setMinimumSize(480, 440);
     d->current = context;
     d->setup();
@@ -592,7 +659,44 @@ RackWindow::RackWindow(Session *session, const Id &context, QWidget *owner)
     startAnimation();
 }
 
-RackWindow::~RackWindow() = default;
+RackWindow::RackWindow(Session *session, const Id &context, const Id &device)
+    : UI::AnimatedWidget(nullptr), d(std::make_unique<Impl>(this, session))
+{
+    setWindowFlag(Qt::Window);
+    setAttribute(Qt::WA_DeleteOnClose);
+    setObjectName("rack.frontPanelWindow");
+    setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
+    d->current = context;
+    d->frontPanelTarget = Key{context, device};
+    d->setup();
+    d->synchronize();
+    if (const auto model = d->models.find(*d->frontPanelTarget);
+        model != d->models.end() && model->second.panel)
+    {
+        const auto &panel = *model->second.panel;
+        const int margin = d->style.gap;
+        const int panelHeight = Style::pluginHeight + (panel.rows - 1) * Impl::panelRowHeight;
+        const int meters = d->strips.empty()
+                               ? 0
+                               : d->strips.front().rect.width() - d->strips.front().parameterRect().width();
+        const int idealWidth =
+            std::max(Style::normalWidth, panel.columns * 86 + meters + 2 * d->style.railWidth + 2 * margin);
+        const int idealHeight = panelHeight + 2 * margin;
+        const auto available = screen()->availableGeometry().size();
+        setMinimumSize(480, std::min(idealHeight, 320));
+        resize(
+            QSize(idealWidth, idealHeight).boundedTo(available - QSize(64, 84)).expandedTo(minimumSize()));
+        d->reflow();
+        startAnimation();
+    }
+}
+
+RackWindow::~RackWindow()
+{
+    if (d)
+        d->closeFrontPanels();
+}
 
 const Id &RackWindow::target() const
 {
@@ -601,9 +705,10 @@ const Id &RackWindow::target() const
 
 void RackWindow::setRear(bool enabled)
 {
-    if (d->rear == enabled)
+    if (d->frontPanelTarget || d->rear == enabled)
         return;
     d->cancel();
+    d->hoverPosition.reset();
     std::map<Id, std::pair<Id, int>> anchors;
     for (const auto &strip : d->strips)
         if (!strip.io() && strip.rect.intersects(strip.clip))
@@ -613,7 +718,11 @@ void RackWindow::setRear(bool enabled)
         }
     d->rear = enabled;
     if (!enabled)
+    {
         d->resting = {};
+        if (d->cableLayer)
+            d->cableLayer->hide();
+    }
     d->rows.clear();
     d->frontButton->setChecked(!enabled);
     d->rearButton->setChecked(enabled);
@@ -648,11 +757,14 @@ std::optional<QPoint> RackWindow::socketCenter(const Endpoint &endpoint) const
 
 void RackWindow::paintContent(QPainter &p)
 {
-    if (d && d->session)
-    {
-        d->synchronize();
-        d->paint(p);
-    }
+    // Qt may paint synchronously while placing visible child widgets;
+    // wait until layout finishes and triggers the normal refresh.
+    if (!d || !d->session || d->layingOut)
+        return;
+    d->synchronize();
+    if (d->frontPanelTarget && !d->frontPanelDevice)
+        return;
+    d->paint(p);
 }
 
 void RackWindow::advanceFrame()
@@ -661,6 +773,8 @@ void RackWindow::advanceFrame()
         return;
     const double dt = std::clamp(d->elapsed.restart() * 0.001, 0.0, 0.05);
     d->synchronize();
+    if (d->frontPanelTarget && !d->frontPanelDevice)
+        return;
     if (d->moving)
         d->updateMove(dt);
     d->updateParameters();
@@ -684,26 +798,46 @@ void RackWindow::advanceFrame()
 void RackWindow::resizeEvent(QResizeEvent *event)
 {
     UI::AnimatedWidget::resizeEvent(event);
-    if (d && d->horizontal)
+    if (d && (d->horizontal || d->frontPanelTarget))
         d->reflow();
 }
 
 void RackWindow::wheelEvent(QWheelEvent *event)
 {
-    auto *scroll = d->horizontal;
-    bool horizontal = (event->modifiers() & Qt::ShiftModifier) ||
-                      std::abs(event->angleDelta().x()) > std::abs(event->angleDelta().y());
-    if (!horizontal)
+    QScrollBar *scroll = nullptr;
+    const bool horizontal = (event->modifiers() & Qt::ShiftModifier) ||
+                            std::abs(event->angleDelta().x()) > std::abs(event->angleDelta().y());
+    if (d->frontPanelTarget)
     {
-        for (const auto &c : d->columns)
+        const auto key = *d->frontPanelTarget;
+        const auto findBar = [&](int role) -> QScrollBar * {
+            const auto found = d->controls.find({key, 0, role});
+            return found == d->controls.end() ? nullptr : qobject_cast<QScrollBar *>(found->second);
+        };
+        scroll = horizontal ? findBar(Impl::panelScrollRole) : findBar(1);
+        if (!scroll || !scroll->maximum())
+            scroll = horizontal ? findBar(1) : findBar(Impl::panelScrollRole);
+        if (!scroll || !scroll->maximum())
         {
-            if (!c.heading.united(c.content).contains(event->position().toPoint()))
-                continue;
-            d->select(d->cabinets[c.group].context);
-            scroll = c.vertical;
-            if (!scroll->maximum())
-                scroll = d->horizontal;
-            break;
+            event->ignore();
+            return;
+        }
+    }
+    else
+    {
+        scroll = d->horizontal;
+        if (!horizontal)
+        {
+            for (const auto &c : d->columns)
+            {
+                if (!c.heading.united(c.content).contains(event->position().toPoint()))
+                    continue;
+                d->select(d->cabinets[c.group].context);
+                scroll = c.vertical;
+                if (!scroll->maximum())
+                    scroll = d->horizontal;
+                break;
+            }
         }
     }
     const int pixels = event->pixelDelta().isNull()
@@ -716,6 +850,11 @@ void RackWindow::wheelEvent(QWheelEvent *event)
 
 void RackWindow::mousePressEvent(QMouseEvent *event)
 {
+    if (d->frontPanelTarget)
+    {
+        UI::AnimatedWidget::mousePressEvent(event);
+        return;
+    }
     for (const auto &column : d->columns)
     {
         if (column.heading.united(column.content).contains(event->pos()))
@@ -732,30 +871,61 @@ void RackWindow::mousePressEvent(QMouseEvent *event)
 
 void RackWindow::mouseMoveEvent(QMouseEvent *event)
 {
-    if (!d->move(event))
+    if (d->frontPanelTarget || !d->move(event))
         UI::AnimatedWidget::mouseMoveEvent(event);
 }
 
 void RackWindow::mouseReleaseEvent(QMouseEvent *event)
 {
-    if (!d->release(event))
+    if (d->frontPanelTarget || !d->release(event))
         UI::AnimatedWidget::mouseReleaseEvent(event);
 }
 
 void RackWindow::contextMenuEvent(QContextMenuEvent *event)
 {
-    if (!d->context(event))
+    if (d->frontPanelTarget || !d->context(event))
         UI::AnimatedWidget::contextMenuEvent(event);
 }
 
 void RackWindow::keyPressEvent(QKeyEvent *event)
 {
-    if (!d->key(event))
+    if (d->frontPanelTarget || !d->key(event))
         UI::AnimatedWidget::keyPressEvent(event);
 }
 
 bool RackWindow::event(QEvent *event)
 {
+    if (d && d->frontPanelTarget)
+        return UI::AnimatedWidget::event(event);
+    if (d)
+    {
+        switch (event->type())
+        {
+        case QEvent::HoverEnter:
+        case QEvent::HoverMove: {
+            const QPoint next = static_cast<QHoverEvent *>(event)->position().toPoint();
+            if (d->hoverPosition != next)
+            {
+                d->hoverPosition = next;
+                if (d->rear && d->cableLayer && d->cableLayer->isVisible())
+                    d->cableLayer->requestRepaint();
+            }
+            break;
+        }
+        case QEvent::HoverLeave:
+        case QEvent::Hide:
+        case QEvent::WindowDeactivate:
+            if (d->hoverPosition.has_value())
+            {
+                d->hoverPosition.reset();
+                if (d->rear && d->cableLayer && d->cableLayer->isVisible())
+                    d->cableLayer->requestRepaint();
+            }
+            break;
+        default:
+            break;
+        }
+    }
     if (d && (event->type() == QEvent::WindowDeactivate || event->type() == QEvent::Hide ||
               (event->type() == QEvent::FocusOut && (d->drag || d->moving))))
         d->cancel();

@@ -1,6 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+void RackWindow::Impl::paintFrontPanel(QPainter &p)
+{
+    p.setRenderHint(QPainter::Antialiasing);
+    p.fillRect(q->rect(), style.bg);
+    UI::ThemeBackground::paint(p, q->rect(), "patchbay");
+    p.save();
+    p.setOpacity(UI::ThemeBackground::componentOpacity("patchbay"));
+    for (const auto &strip : strips)
+    {
+        if (!strip.rect.intersects(strip.clip))
+            continue;
+        paintChassis(p, strip);
+        p.save();
+        p.setClipRect(strip.clip, Qt::IntersectClip);
+        paintFront(p, strip);
+        p.restore();
+    }
+    p.restore();
+    UI::ThemeBackground::paint(p, q->rect(), "patchbay", true);
+}
+
 void RackWindow::Impl::paint(QPainter &p)
 {
+    if (frontPanelTarget)
+    {
+        paintFrontPanel(p);
+        return;
+    }
     p.setRenderHint(QPainter::Antialiasing);
     p.fillRect(q->rect(), style.bg);
     const int w = q->width(), h = q->height();
@@ -73,8 +99,6 @@ void RackWindow::Impl::paint(QPainter &p)
             p.fillRect(strip.rect.x(), strip.rect.y(), Style::gutter, strip.rect.height(), style.accent);
         p.restore();
     }
-    if (rear)
-        drawWires(p);
     if (moving && !insertion.isEmpty())
         p.fillRect(insertion, style.accent);
     if (cabinets.empty())

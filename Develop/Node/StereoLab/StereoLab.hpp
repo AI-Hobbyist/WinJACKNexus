@@ -13,6 +13,12 @@
 
 namespace StereoLab
 {
+#ifdef WJN_STEREO_LAB_PANEL_ONLY
+inline constexpr bool hasEditor = false;
+#else
+inline constexpr bool hasEditor = true;
+#endif
+
 enum Field
 {
     Gain,

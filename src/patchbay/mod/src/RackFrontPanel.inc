@@ -79,7 +79,7 @@ void RackWindow::Impl::placePanel(Strip &strip, PanelModel &model)
     const auto &key = strip.key;
     const auto area = strip.parameterRect();
     const int width = std::max(area.width(), panel.columns * 86);
-    auto *bar = scroll({key, 0, 52}, Qt::Horizontal, width, area.width(), 86);
+    auto *bar = scroll({key, 0, panelScrollRole}, Qt::Horizontal, width, area.width(), 86);
     bar->setAccessibleName(rackText("rack.parameters", "All parameters"));
     if (bar->maximum())
         place(bar, {area.x() + 7, area.bottom() - Style::bar - 9, area.width() - 14, Style::bar}, strip.clip);
@@ -132,7 +132,7 @@ void RackWindow::Impl::placePanel(Strip &strip, PanelModel &model)
             widget->setEnabled(model.available);
             return widget;
         };
-        auto *control = bind(51, item.type);
+        auto *control = bind(panelControlRole, item.type);
         auto body = cell.adjusted(3, 26, -3, -6);
         if (item.type == "slider" || item.type == "fader")
         {

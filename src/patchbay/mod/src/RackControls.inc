@@ -10,6 +10,29 @@ void RackWindow::Impl::setup()
     };
     changeAppearance(Settings::instance().rackAppearance());
     QObject::connect(&Settings::instance(), &Settings::rackAppearanceChanged, q, changeAppearance);
+    if (!frontPanelTarget)
+        setupToolbar();
+    localize();
+    applyStyle();
+    if (auto *core = UI::ThemeManager::installedThemeCore())
+        QObject::connect(core, &UI::ThemeCore::themeChanged, q, [this] {
+            style = Style(*q);
+            leads.clear();
+            applyStyle();
+            dirty = true;
+            q->update();
+        });
+    if (auto *i18n = UI::I18nManager::installed())
+        i18n->bind(q, [this] {
+            localize();
+            dirty = true;
+            q->update();
+        });
+    elapsed.start();
+}
+
+void RackWindow::Impl::setupToolbar()
+{
     horizontal = new C::ScrollBarField(Qt::Horizontal, q);
     horizontal->setObjectName("rack.horizontal");
     QObject::connect(horizontal, &QScrollBar::valueChanged, q, [this] { reflow(); });
@@ -54,27 +77,20 @@ void RackWindow::Impl::setup()
             menu.exec(addButton->mapToGlobal(QPoint(0, addButton->height())));
     });
     QObject::connect(listButton, &QAbstractButton::clicked, q, [this] { chooser(); });
-    localize();
-    applyStyle();
-    if (auto *core = UI::ThemeManager::installedThemeCore())
-        QObject::connect(core, &UI::ThemeCore::themeChanged, q, [this] {
-            style = Style(*q);
-            leads.clear();
-            applyStyle();
-            dirty = true;
-            q->update();
-        });
-    if (auto *i18n = UI::I18nManager::installed())
-        i18n->bind(q, [this] {
-            localize();
-            dirty = true;
-            q->update();
-        });
-    elapsed.start();
+    cableLayer = new CableLayer(this);
 }
 
 void RackWindow::Impl::localize()
 {
+    if (frontPanelTarget)
+    {
+        QString title = frontPanelDevice ? frontPanelDevice->name : QString{};
+        if (title.isEmpty())
+            if (const auto model = models.find(*frontPanelTarget); model != models.end())
+                title = model->second.name;
+        q->setWindowTitle(title.isEmpty() ? rackText("rack.front", "Front") : title);
+        return;
+    }
     const auto base = rackText("rack.title", "Rack");
     q->setWindowTitle(active() && !active()->path.isEmpty() ? base + QStringLiteral(" — ") + active()->path
                                                             : base);
@@ -90,6 +106,12 @@ void RackWindow::Impl::localize()
 
 void RackWindow::Impl::applyStyle()
 {
+    extDisconnectedColor = C::themeTokenColor(QStringLiteral("module-winjacknexus-patchbay"),
+                                              QStringLiteral("rack-ext-disconnected"), style.danger);
+    extConnectedColor = C::themeTokenColor(QStringLiteral("module-winjacknexus-patchbay"),
+                                           QStringLiteral("rack-ext-connected"), style.success);
+    if (frontPanelTarget)
+        return;
     for (auto *button : {listButton, addButton, frontButton, rearButton, graphButton})
         style.apply(button);
     addButton->setIcon(style.icon(Icon::addDevice));
@@ -162,12 +184,32 @@ void RackWindow::Impl::synchronize()
 {
     if (!session)
         return;
+    if (frontPanelTarget)
+    {
+        synchronizeFrontPanel();
+        return;
+    }
     session->refresh();
     if (!dirty && revision == session->revision())
         return;
     const bool project = generation != session->generation();
     generation = session->generation();
     revision = session->revision();
+    if (project)
+        closeFrontPanels();
+    else
+        for (auto it = frontPanels.begin(); it != frontPanels.end();)
+        {
+            const auto *device = session->device(it->first.context, it->first.device);
+            if (!it->second || !device || !device->online)
+            {
+                if (it->second)
+                    it->second->close();
+                it = frontPanels.erase(it);
+            }
+            else
+                ++it;
+        }
     if (project || dirty || cabinets != session->cabinets())
     {
         cancel();
@@ -287,8 +329,173 @@ C::IconActionButton *RackWindow::Impl::action(const ControlKey &key, Icon icon, 
     return static_cast<C::IconActionButton *>(entry);
 }
 
+void RackWindow::Impl::synchronizeFrontPanel()
+{
+    session->refresh();
+    if (!dirty && revision == session->revision())
+        return;
+    const bool project = generation != 0 && generation != session->generation();
+    generation = session->generation();
+    revision = session->revision();
+    const auto closePanel = [&] {
+        strips.clear();
+        resetControls();
+        frontPanelDevice.reset();
+        dirty = false;
+        q->close();
+    };
+    if (project)
+    {
+        closePanel();
+        return;
+    }
+    const auto key = *frontPanelTarget;
+    const auto *targetDevice = session->device(key.context, key.device);
+    if (!targetDevice || !targetDevice->online)
+    {
+        closePanel();
+        return;
+    }
+    if (!dirty && frontPanelDevice && *frontPanelDevice == *targetDevice)
+        return;
+    std::map<ControlKey, int> offsets;
+    for (const auto &[control, widget] : controls)
+        if (auto *bar = qobject_cast<QScrollBar *>(widget))
+            offsets[control] = bar->value();
+    strips.clear();
+    resetControls();
+    frontPanelDevice = *targetDevice;
+    PanelModel model;
+    if (!model.loadFrontPanel(session, key.context, *frontPanelDevice))
+    {
+        closePanel();
+        return;
+    }
+    models.emplace(key, std::move(model));
+    dirty = false;
+    layoutFrontPanel();
+    localize();
+    if (!offsets.empty())
+    {
+        for (const auto &[control, value] : offsets)
+            if (const auto found = controls.find(control); found != controls.end())
+                if (auto *bar = qobject_cast<QScrollBar *>(found->second))
+                {
+                    const QSignalBlocker block(bar);
+                    bar->setValue(value);
+                }
+        layoutFrontPanel();
+    }
+}
+
+void RackWindow::Impl::layoutFrontPanel()
+{
+    if (layingOut || !frontPanelTarget || !frontPanelDevice)
+        return;
+    const auto key = *frontPanelTarget;
+    const auto modelIt = models.find(key);
+    if (modelIt == models.end() || !modelIt->second.panel)
+        return;
+    layingOut = true;
+    placed.clear();
+    strips.clear();
+    geometryChanged = true;
+    panels.dirty = true;
+    const int margin = style.gap;
+    const int panelHeight = Style::pluginHeight + (modelIt->second.panel->rows - 1) * panelRowHeight;
+    const int contentHeight = std::max(1, q->height() - 2 * margin);
+    auto *vbar = scroll({key, 0, 1}, Qt::Vertical, panelHeight, contentHeight, Style::pitch * 3);
+    vbar->setAccessibleName(rackText("rack.front", "Front"));
+    const int barSpace = vbar->maximum() ? Style::bar + 4 : 0;
+    const int contentWidth = std::max(1, q->width() - 2 * margin - barSpace);
+    const QRect clip(margin, margin, contentWidth, contentHeight);
+    if (vbar->maximum())
+        place(vbar, {clip.right() + 4, margin, Style::bar, contentHeight}, q->rect());
+    auto [input, output] = banks(*frontPanelDevice, false);
+    const auto nonAudio = [](const Socket *port) { return port->kind != Core::PortKind::audio; };
+    std::erase_if(input.ports, nonAudio);
+    std::erase_if(output.ports, nonAudio);
+    const int railPad = physical ? style.railWidth : 0;
+    const QRect rect(margin + railPad, margin - vbar->value(), std::max(1, contentWidth - 2 * railPad),
+                     panelHeight);
+    Strip strip{key, 0, 0, &*frontPanelDevice, 0, rect, clip, std::move(input), std::move(output)};
+    strip.segments = 1;
+    strip.panelDevice = true;
+    strip.instrument = modelIt->second.instrument;
+    placePanel(strip, modelIt->second);
+    placePower(strip, rect.right() - 10, rect.y() + 10);
+    strips.push_back(std::move(strip));
+    for (const auto &[control, widget] : controls)
+        if (!placed.contains(widget))
+            widget->hide();
+    layingOut = false;
+}
+
+void RackWindow::Impl::openEditor(const Key &key)
+{
+    if (!session)
+        return;
+    const auto *device = session->device(key.context, key.device);
+    if (!device)
+        return;
+    auto target = ParameterModel::EditorTarget::unavailable;
+    if (const auto model = models.find(key); model != models.end())
+        target = model->second.editorTarget(*device);
+    else if (device->online && device->editor)
+        target = ParameterModel::EditorTarget::module;
+    if (target == ParameterModel::EditorTarget::frontPanel)
+    {
+        openFrontPanel(key);
+        return;
+    }
+    if (target == ParameterModel::EditorTarget::module && session->showEditor &&
+        session->showEditor(key.context, key.device))
+        return;
+    notify(rackText("rack.noEditor", "Editor unavailable"));
+}
+
+void RackWindow::Impl::openFrontPanel(const Key &key)
+{
+    if (auto it = frontPanels.find(key); it != frontPanels.end() && it->second)
+    {
+        auto *window = it->second.data();
+        if (window->isMinimized())
+            window->showNormal();
+        else
+            window->show();
+        window->raise();
+        window->activateWindow();
+        return;
+    }
+    auto *window = new RackWindow(session, key.context, key.device);
+    if (!window->d->models.contains(key) || !window->d->models.at(key).panel)
+    {
+        delete window;
+        notify(rackText("rack.noEditor", "Editor unavailable"));
+        return;
+    }
+    frontPanels[key] = window;
+    window->show();
+    window->raise();
+    window->activateWindow();
+}
+
+void RackWindow::Impl::closeFrontPanels()
+{
+    auto open = std::move(frontPanels);
+    frontPanels.clear();
+    for (auto &[key, window] : open)
+        if (window)
+            window->close();
+}
+
 void RackWindow::Impl::layout()
 {
+    if (frontPanelTarget)
+    {
+        layoutFrontPanel();
+        return;
+    }
     if (layingOut || !horizontal)
         return;
     layingOut = true;
@@ -315,35 +522,72 @@ void RackWindow::Impl::layout()
     const int y = top() + Style::heading;
     const int height = std::max(1, bottom() - y);
     const int ioPitch = (rear ? Style::deviceHeight : Style::pluginHeight) + Style::gutter;
-    const int ioCapacity = std::max(1, (height + Style::gutter) / ioPitch);
+    const int stagePitch = Style::deviceHeight + Style::gutter;
     int extent = 0;
     columns.clear();
     if (const auto *cabinet = active())
     {
         const int group = currentIndex;
-        const int rows = int(deviceRows(cabinet->context, cabinet->boundary, true).size());
-        if (rear)
-        {
-            for (int first = 0; first < rows; first += ioCapacity)
+        const auto appendSegmented = [&](bool io, int deviceIndex, int count, auto segmentStep) {
+            for (int first = 0; first < count;)
             {
-                const int end = std::min(first + ioCapacity, rows);
-                columns.push_back({group, true, first, end, (end - first) * ioPitch});
+                int end = first;
+                int len = 0;
+                while (end < count)
+                {
+                    const int step = segmentStep(end);
+                    if (end > first && len + step > height + Style::gutter)
+                        break;
+                    len += step;
+                    ++end;
+                }
+                Column col{group, io, first, end, len};
+                col.deviceIndex = deviceIndex;
+                columns.push_back(col);
+                first = end;
             }
-        }
-        else
-        {
-            columns.push_back({group, true, 0, rows, rows * ioPitch});
-        }
-        columns.push_back({group, false});
+        };
+        const int ioRows = int(deviceRows(cabinet->context, cabinet->boundary, true).size());
+        appendSegmented(true, -1, ioRows, [ioPitch](int) { return ioPitch; });
+        bool hasNormal = false;
+        std::vector<int> children;
         for (int n = 0; n < int(cabinet->devices.size()); ++n)
         {
             const auto &device = cabinet->devices[n];
-            const int size =
-                deviceHeight(cabinet->context, device, int(deviceRows(cabinet->context, device, false).size()));
-            if (columns.back().length && columns.back().length + size > height + Style::gutter)
+            if (!device.childContext.empty())
+            {
+                children.push_back(n);
+                continue;
+            }
+            hasNormal = true;
+            const int count = int(deviceRows(cabinet->context, device, false).size());
+            const int size = deviceHeight(cabinet->context, device, count);
+            if (count > 1 && size > height + Style::gutter)
+            {
+                const bool mixer = !rear && mixerDevice(device);
+                const bool plugin = pluginDevice(device);
+                appendSegmented(false, n, count, [mixer, plugin, stagePitch](int segment) {
+                    if (mixer)
+                        return 16 * Style::pitch;
+                    if (segment == 0 && plugin)
+                        return Style::pluginHeight + Style::gutter;
+                    return stagePitch;
+                });
+                continue;
+            }
+            if (columns.empty() || columns.back().io || columns.back().deviceIndex >= 0 ||
+                (columns.back().length && columns.back().length + size > height + Style::gutter))
                 columns.push_back({group, false, n, n});
             columns.back().length += size;
             columns.back().end = n + 1;
+        }
+        if (!hasNormal && children.empty())
+            columns.push_back({group, false});
+        for (const int n : children)
+        {
+            const auto &device = cabinet->devices[n];
+            const int childRows = int(deviceRows(cabinet->context, device, false).size());
+            appendSegmented(true, n, childRows, [stagePitch](int) { return stagePitch; });
         }
         for (auto &column : columns)
         {
@@ -364,49 +608,33 @@ void RackWindow::Impl::layout()
         column.content = {x(i), y, width, height};
         const Key key{cabinet.context, {}};
         const int part = i;
-        if (!rear && column.io)
+        const int length = std::max(0, column.length - Style::gutter);
+        column.vertical =
+            scroll({key, part, column.io ? 1 : 2}, Qt::Vertical, length, height, Style::pitch * 3);
+        auto *bar = column.vertical;
+        bar->setAccessibleName(cabinet.path + " / " + QString::number(part + 1));
+        if (bar->maximum())
+            place(bar, {column.content.right() + 1, y, std::min(style.gap, Style::bar), height}, q->rect());
+        int next = y - bar->value();
+        if (column.io || column.deviceIndex >= 0)
         {
-            const int fixedHeight = Style::pluginHeight + Style::gutter;
-            const int scrollTop = y + fixedHeight;
-            const int scrollHeight = std::max(1, bottom() - scrollTop);
-            const int bankCount = std::max(0, column.end - 1);
-            const int banksLength = bankCount > 0 ? bankCount * ioPitch - Style::gutter : 0;
-            column.vertical =
-                scroll({key, part, 1}, Qt::Vertical, banksLength, scrollHeight, Style::pitch * 3);
-            auto *bar = column.vertical;
-            bar->setAccessibleName(cabinet.path + " / " + QString::number(part + 1));
-            if (bar->maximum())
-                place(bar,
-                      {column.content.right() + 1, scrollTop, std::min(style.gap, Style::bar), scrollHeight},
-                      q->rect());
-            placeDevice(cabinet, cabinet.boundary, i, -1, column.content, y);
-            column.occupied = scrollTop + banksLength - bar->value();
+            if (column.deviceIndex >= 0)
+                placeDevice(cabinet, cabinet.devices[column.deviceIndex], i, column.deviceIndex,
+                            column.content, next);
+            else
+                placeDevice(cabinet, cabinet.boundary, i, -1, column.content, next);
         }
         else
-        {
-            // Leave a disconnect target reachable even when the rear fills the column.
-            const int extra = rear && column.length >= height ? 3 * Style::pitch : 0;
-            const int length = std::max(0, column.length - Style::gutter + extra);
-            column.vertical =
-                scroll({key, part, column.io ? 1 : 2}, Qt::Vertical, length, height, Style::pitch * 3);
-            auto *bar = column.vertical;
-            bar->setAccessibleName(cabinet.path + " / " + QString::number(part + 1));
-            if (bar->maximum())
-                place(bar, {column.content.right() + 1, y, std::min(style.gap, Style::bar), height},
-                      q->rect());
-            int next = y - bar->value();
-            if (column.io)
-                placeDevice(cabinet, cabinet.boundary, i, -1, column.content, next);
-            else
-                for (int n = column.first; n < column.end; ++n)
-                {
-                    const auto &device = cabinet.devices[n];
-                    placeDevice(cabinet, device, i, n, column.content, next);
-                    next += deviceHeight(cabinet.context, device,
-                                         int(deviceRows(cabinet.context, device, false).size()));
-                }
-            column.occupied = y - bar->value() + column.length;
-        }
+            for (int n = column.first; n < column.end; ++n)
+            {
+                const auto &device = cabinet.devices[n];
+                if (!device.childContext.empty())
+                    continue;
+                placeDevice(cabinet, device, i, n, column.content, next);
+                next += deviceHeight(cabinet.context, device,
+                                     int(deviceRows(cabinet.context, device, false).size()));
+            }
+        column.occupied = y - bar->value() + column.length;
     }
     if (rear)
     {
@@ -426,6 +654,22 @@ void RackWindow::Impl::layout()
     for (const auto &[key, widget] : controls)
         if (!placed.contains(widget))
             widget->hide();
+    if (cableLayer)
+    {
+        const auto area = viewport();
+        if (rear && !area.isEmpty())
+        {
+            if (cableLayer->geometry() != area)
+                cableLayer->setGeometry(area);
+            if (!cableLayer->isVisible())
+                cableLayer->show();
+            cableLayer->raise();
+        }
+        else if (cableLayer->isVisible())
+        {
+            cableLayer->hide();
+        }
+    }
     layingOut = false;
     // Existing plug-in hosts still load lazily when first visible.
     if (panelSizeChanged)
@@ -459,10 +703,8 @@ int RackWindow::Impl::deviceHeight(const Id &context, const Device &device, int 
     {
         const auto model = models.find({context, device.id});
         if (model != models.end())
-        {
-            const auto &panel = model->second.panel;
-            return Style::pluginHeight + Style::gutter + (panel ? (panel->rows - 1) * panelRowHeight : 0);
-        }
+            return Style::pluginHeight + Style::gutter +
+                   (usesNodePanel(model->second) ? (model->second.panel->rows - 1) * panelRowHeight : 0);
     }
     return standardHeight(device, count, rear);
 }
@@ -569,16 +811,12 @@ void RackWindow::Impl::placeDevice(const Cabinet &cabinet, const Device &device,
         std::erase_if(output.ports, nonAudio);
     }
     const auto &column = columns[cabinetIndex];
-    const int end = io ? column.end : count;
+    const bool segmented = column.io || column.deviceIndex >= 0;
+    const int first = segmented ? column.first : 0;
+    const int end = segmented ? column.end : count;
     const bool frontIo = io && !rear;
-    const int fixedTop = container.y() + Style::pluginHeight + Style::gutter;
-    const QRect scrollClip =
-        QRect(container.x(), fixedTop, container.width(), std::max(0, container.bottom() - fixedTop + 1))
-            .intersected(viewport());
-    for (int segment = io ? column.first : 0; segment < end; ++segment)
+    for (int segment = first; segment < end; ++segment)
     {
-        if (frontIo && segment == 1)
-            y = fixedTop - column.vertical->value();
         const int h = combined ? deviceHeight(cabinet.context, device, count) - Style::gutter
                       : frontIo                              ? Style::pluginHeight
                       : deck && deckPlot(device)             ? 14 * Style::pitch - Style::gutter
@@ -592,7 +830,7 @@ void RackWindow::Impl::placeDevice(const Cabinet &cabinet, const Device &device,
                     &device,
                     segment,
                     {container.x() + style.railWidth, y, container.width() - 2 * style.railWidth, h},
-                    frontIo && segment > 0 ? scrollClip : container.intersected(viewport()),
+                    container.intersected(viewport()),
                     input,
                     output};
         strip.segments = count;
@@ -615,7 +853,7 @@ void RackWindow::Impl::placeDevice(const Cabinet &cabinet, const Device &device,
                 if (inserted)
                 {
                     model->second.load(session, strip.key.context, device);
-                    if (!rear && model->second.panel && model->second.panel->rows > 1)
+                    if (usesNodePanel(model->second) && model->second.panel->rows > 1)
                         panelSizeChanged = true;
                 }
                 if (!rear)
@@ -695,7 +933,7 @@ void RackWindow::Impl::placeActions(Strip &strip)
     if (strip.device->splitter && strip.device->online)
         add(Icon::configure, rackText("rack.configure", "Configure"),
             [this, key] { configureSplitter(key); });
-    if (strip.plugin() && !models.at(key).panel)
+    if (strip.plugin() && !usesNodePanel(models.at(key)))
     {
         auto *all = add(Icon::parameters, rackText("rack.parameters", "All parameters"),
                         [this, key] { parameters(key, false); });
@@ -708,16 +946,24 @@ void RackWindow::Impl::placeActions(Strip &strip)
     }
     if (strip.device->deckId.isEmpty())
     {
-        const bool canOpen =
-            strip.device->online && strip.device->editor &&
-            (!strip.plugin() || (models.contains(key) && models.at(key).editor && models.at(key).available));
-        auto *editor = add(Icon::editor,
-                           canOpen ? rackText("rack.editor", "Open editor")
-                                   : rackText("rack.noEditor", "Editor unavailable"),
-                           [this, key] {
-                               if (!session->showEditor || !session->showEditor(key.context, key.device))
-                                   notify(rackText("rack.noEditor", "Editor unavailable"));
-                           });
+        auto target = ParameterModel::EditorTarget::unavailable;
+        if (strip.plugin())
+        {
+            if (const auto model = models.find(key); model != models.end())
+                target = model->second.editorTarget(*strip.device);
+        }
+        else if (strip.device->online && strip.device->editor)
+        {
+            target = ParameterModel::EditorTarget::module;
+        }
+        const bool canOpen = target != ParameterModel::EditorTarget::unavailable;
+        const QString caption = target == ParameterModel::EditorTarget::frontPanel
+                                    ? rackText("rack.front", "Front")
+                                : canOpen ? rackText("rack.editor", "Open editor")
+                                          : rackText("rack.noEditor", "Editor unavailable");
+        auto *editor = add(Icon::editor, caption, [this, key] { openEditor(key); });
+        editor->setToolTip(caption);
+        editor->setAccessibleName(caption);
         editor->setEnabled(canOpen);
         editor->setObjectName("rack.editor");
         editor->setProperty("rack.client", QString::fromStdString(key.device));

@@ -128,12 +128,16 @@ class Node final : public WinJACKNexus::Node::INode
     }
     HWND createWindow(HWND) noexcept override
     {
+#ifdef WJN_STEREO_LAB_PANEL_ONLY
+        return nullptr;
+#else
         if (!editor)
             editor = makeEditor(model);
         editor->showNormal();
         editor->raise();
         editor->activateWindow();
         return reinterpret_cast<HWND>(editor->winId());
+#endif
     }
     void destroyWindow(HWND) noexcept override
     {
@@ -163,7 +167,11 @@ int32_t wjn_get_node_metadata_v4(WjnNodeMetadataV4 *data)
 {
     if (!data || data->structSize != sizeof(*data))
         return 0;
-    *data = {sizeof(*data), WJN_NODE_METADATA_VERSION, WJN_NODE_VIRT_NODE, WJN_NODE_HAS_GUI, {0, 0}};
+    *data = {sizeof(*data),
+             WJN_NODE_METADATA_VERSION,
+             WJN_NODE_VIRT_NODE,
+             StereoLab::hasEditor ? WJN_NODE_HAS_GUI : 0u,
+             {0, 0}};
     return 1;
 }
 INode *wjn_create_node_v4(uint32_t mode)
@@ -219,6 +227,7 @@ const WjnNodeVirtualApiV1 *wjn_get_node_virtual_api_v1()
     return &api;
 }
 
+#ifndef WJN_STEREO_LAB_PANEL_ONLY
 QWidget *wjn_create_settings_widget(INode *node, QWidget *parent)
 {
     auto *instance = static_cast<Instance *>(node);
@@ -233,6 +242,7 @@ void wjn_destroy_settings_widget(INode *node, QWidget *widget)
     if (node && static_cast<Instance *>(node)->sidebar == widget)
         delete widget;
 }
+#endif
 const char *wjn_get_node_settings_json(INode *node)
 {
     auto *instance = static_cast<Instance *>(node);
@@ -255,6 +265,7 @@ extern "C" WINJACK_NODE_API const char *wjn_rack_request(INode *node, const char
     return instance->response.constData();
 }
 
+#ifndef WJN_STEREO_LAB_PANEL_ONLY
 uint32_t wjn_get_node_i18n_api_version()
 {
     return WJN_NODE_I18N_API_VERSION;
@@ -265,3 +276,4 @@ const char *wjn_get_node_i18n_descriptor_json()
         "domains":["stereoLab"],"locatePath":"locate","catalogVersion":1,
         "displayNameKey":{"domain":"stereoLab","key":"name"}})json";
 }
+#endif
