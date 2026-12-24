@@ -351,10 +351,12 @@ MANUAL/PENDING 退出程序后覆盖 ui.dll 和 mod_patchbay.dll。未安装到�
 ## 2026-12-24 子图耗时设计（COMPLETED）
 - agy 在上述两版固定监控区设计平均与峰值耗时，Penpot 已应用。两组导出 PASS，见会话。0.83 / 1.26 ms 为示例，未接入统计，未构建，无剩余设计步骤。main 仅更新本地 AGENT_HANDOFF.md，未提交推送，原未跟踪项保留。
 
-## 2026-12-25 子图接口箱、分页与 EXT 接线（IN_PROGRESS）
+## 2026-12-25 子图接口箱、分页与 EXT 接线（COMPLETED）
 
 - 用户已确认的决策见 WJN_RACK_VIEW_DEVELOPMENT_PLAN.md 首节。原机架把多个子图和主图端口列铺在同一视图，内外两端分列。现按完整路径复用单个子图视图，默认新标签页，可统一设为新窗口。父子菜单、子机架入口和节点定位保留。每路 EXT 同址展示内外两端，右键外接直接修改直属父图，外侧占用指示与内部拖线独立。工程与端口 ID 不改。
 - 改动涉及 src/patchbay/mod 的 Library、VirtualGraph、SubgraphTiming、RackSession、RackGeometry、RackWindow 及机架绘制和交互文件，src/ui 的 RackStyle 与 ApplicationSettings，四语言 locate 及清单，Develop/Node/Rack* 检查、UI-API、机架计划与指南和本地 Wiki 源。Codex 完成处理、路由及测试，agy 实施前端。段码由公共库矢量绘制，无字体依赖。
 - PASS 现有 build 下的 x64 Release 增量构建和 Windows 可见实窗定向检查。日志 build/rack-stagebox-ext-build.log、build/rack-stagebox-ext-windows.log。先前 Windows max 宏冲突和测试缺少 MIDI 输出夹具均已修正。保留既有 C4273 声明警告。使用系统字体 Microsoft YaHei UI 和 org.genshin.furina-nocturne，7181 次断言，本批显示 19 次。三级嵌套、两种打开方式、实际父图边、外接后内接及单侧断开、分组与 32 入 16 出、负载和离线块耗时通过。截图在 build/rack-images/stage-box-*.png。
 - PASS build/rack-stagebox-compatibility.log。7 个替换路径与上版覆盖包基线相符，四个语言包各 318 个接线盘必需键完整，原有 1208 个 UI 导出均保留，41 个已安装调用方导入符号均可解析。未覆盖安装目录，未中断用户程序和音频。实际 JACK、硬件、听音与人工安装验收已跳过（用户指令），未验证现场 DSP 数值和设备信号。生命周期检查 SKIPPED (Prohibited by user policy)。
-- main 基线 eb8c43c0。当前实现和检查已完成，待提交推送并核对远端，随后生成和复核 7 文件增量覆盖包及旁附校验记录。原有未跟踪文件保留。
+- main 基线 eb8c43c0，功能提交 366be3ce182adf913382ac9dcc6147f8654cbdb9 已推送且与 origin/main 远端查询结果一致。打包时已跟踪文件干净。收尾提交仅更新此记录。原有 .claude/、.omc/、两张参考图、计划提示词、WJN_Release.7z、midi_tools_node_ref/ 和两个主题条目保留。
+- PASS build/WinJACKNexus-1.1-Rack-StageBox-x64-Overlay.zip 共 1965548 字节，SHA-256 为 1b88a932a2af4edf05de5c4899fda647ba1ce2560d493dd9c30d4a15990bb1d9。仅含 ui.dll、mod_patchbay.dll 和 locate 下的 manifest、zh-CN、en-US、ja-JP、ko-KR 五个 JSON。压缩条目路径、CRC、各文件与整包 SHA-256、安装目录基线验证通过，旁附 .manifest.json 与 .zip.sha256，详见 build/rack-stagebox-package.log。
+- 无剩余自动交付步骤。用户需要应用时，在自行退出程序后将 ZIP 中七个文件按原目录结构覆盖已核对的安装版本。清单和校验文件不需安装。未发现本次范围内未解决的失败。
