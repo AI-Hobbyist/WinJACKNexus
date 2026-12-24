@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 namespace
 {
-QString plugKey(const Endpoint &key, const Key &device)
+QString plugKey(const Endpoint &key, const Key &device, bool stageBox = false)
 {
     // Port names may change. Use the port ID and the side of the boundary.
-    return QString::fromStdString((key.context == device.context ? "local/" : "ext/") + key.port);
+    return QString::fromStdString((!stageBox && key.context == device.context ? "local/" : "ext/") +
+                                  key.port);
 }
 
 int plugAngle(QPointF delta)
@@ -33,15 +34,18 @@ End RackWindow::Impl::terminal(const Endpoint &key, QPointF location, QPointF ot
             angle = drag->angle;
         else if (const auto found = jacks.find(key); found != jacks.end())
         {
-            if (found->second.graph)
-                result.direction = QPointF(found->second.output ? 1 : -1, 0);
             const auto &owner = found->second.owner;
             if (const auto *device = session->device(owner.context, owner.device))
             {
-                const auto &angles = device->layout.plugAngles;
-                const auto value = angles.find(plugKey(key, owner));
-                if (value != angles.end())
-                    angle = value->second;
+                const bool box = !device->childContext.empty();
+                const auto *storage = box ? session->device(device->childContext, "@io") : device;
+                if (storage)
+                {
+                    const auto &angles = storage->layout.plugAngles;
+                    const auto value = angles.find(plugKey(key, owner, box));
+                    if (value != angles.end())
+                        angle = value->second;
+                }
             }
         }
         if (angle)
@@ -73,13 +77,15 @@ void RackWindow::Impl::rebuildWires()
         reserved += widget->geometry();
     for (const auto &wire : session->wires())
     {
+        const auto a = jacks.find(wire.source), b = jacks.find(wire.target);
+        if (a == jacks.end() || b == jacks.end())
+            continue;
         const auto id = identityOf(wire);
         retained.insert(id);
         auto &lead = leads[id];
-        const auto a = jacks.find(wire.source), b = jacks.find(wire.target);
-        const Jack *from = a == jacks.end() ? nullptr : &a->second;
-        const Jack *to = b == jacks.end() ? nullptr : &b->second;
-        const bool visibleA = from && from->visible, visibleB = to && to->visible;
+        const Jack *from = &a->second;
+        const Jack *to = &b->second;
+        const bool visibleA = from->visible, visibleB = to->visible;
         lead.visible = visibleA || visibleB;
         if (!lead.visible)
             continue;

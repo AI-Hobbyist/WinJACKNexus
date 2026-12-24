@@ -3,6 +3,7 @@
 #include <mod_patchbay/RackText.hpp>
 #include <WinJACKNexus/Common/DigitalMixerProcessor.hpp>
 #include <WinJACKNexus/UI/ApplicationSettings.hpp>
+#include <QtCore/qt_windows.h>
 
 #include <algorithm>
 #include <cmath>
@@ -14,9 +15,46 @@ Session::Session(PatchbayCanvas *main, std::shared_ptr<Canvases> children, QObje
     : QObject(parent), main_(main), children_(std::move(children))
 {
     time_.start();
+    loadHistory();
     watch(main);
     for (const auto &[id, child] : *children_)
         watch(child);
+}
+
+const std::deque<LoadSample> &Session::loadHistory()
+{
+    // Driven by the rack's normal UI frames, shared by every open cabinet.
+    const auto now = time_.elapsed();
+    if (!loadHistory_.empty() && now - loadHistory_.back().timeMs < 1000)
+        return loadHistory_;
+    while (!loadHistory_.empty() && now - loadHistory_.front().timeMs >= 60000)
+        loadHistory_.pop_front();
+
+    LoadSample sample{now};
+    FILETIME idle{}, kernel{}, user{};
+    if (GetSystemTimes(&idle, &kernel, &user))
+    {
+        const auto ticks = [](FILETIME value) {
+            return (uint64_t(value.dwHighDateTime) << 32) | value.dwLowDateTime;
+        };
+        const auto total = ticks(kernel) + ticks(user);
+        const auto sleeping = ticks(idle);
+        if (lastTotal_ && total > lastTotal_ && sleeping >= lastIdle_)
+        {
+            // Kernel time already includes time spent idle.
+            const double busy = 1.0 - double(sleeping - lastIdle_) / double(total - lastTotal_);
+            sample.percent[0] = float(100.0 * std::clamp(busy, 0.0, 1.0));
+        }
+        lastTotal_ = total;
+        lastIdle_ = sleeping;
+    }
+    MEMORYSTATUSEX memory{sizeof(memory)};
+    if (GlobalMemoryStatusEx(&memory) && memory.ullTotalPhys)
+        sample.percent[1] = float(100.0 * (1.0 - double(memory.ullAvailPhys) / double(memory.ullTotalPhys)));
+    if (readDspLoad)
+        sample.percent[2] = readDspLoad();
+    loadHistory_.push_back(sample);
+    return loadHistory_;
 }
 
 const Session::Reading *Session::reading(const Id &context, const Id &port,
@@ -88,7 +126,8 @@ double Session::signalStrength(const Id &context, const Device &device, bool mid
         if (!socket.online || socket.key.context != context ||
             (!midi && socket.kind != Core::PortKind::audio))
             continue;
-        const auto *sample = reading(context, socket.meterPort);
+        const auto *sample =
+            reading(device.childContext.empty() ? context : device.childContext, socket.meterPort);
         if (!sample)
             continue;
         if (midi)
@@ -235,6 +274,7 @@ void Session::refresh()
         redo_.clear();
     }
     sockets_.clear();
+    boundaryPeers_.clear();
     descriptions_.clear();
     occupied_.clear();
     conflicts_.clear();
@@ -252,8 +292,15 @@ void Session::refresh()
             }
         };
         index(cabinet.boundary);
+        const auto &pins = cabinet.boundary.sockets;
+        for (size_t i = 0; i + 1 < pins.size(); i += 2)
+        {
+            boundaryPeers_.emplace(pins[i].key, &pins[i + 1].key);
+            boundaryPeers_.emplace(pins[i + 1].key, &pins[i].key);
+        }
         for (const auto &device : cabinet.devices)
-            index(device);
+            if (device.childContext.empty())
+                index(device);
     }
     std::erase_if(readings_, [this](const auto &item) { return !sockets_.contains(item.first.first); });
     std::erase_if(fans_, [this](const auto &item) { return !device(item.first.context, item.first.port); });
@@ -264,7 +311,8 @@ void Session::refresh()
     ++revision_;
 }
 
-void Session::visit(PatchbayCanvas *owner, const QString &path, int depth, const std::vector<Module> &nodes)
+void Session::visit(PatchbayCanvas *owner, const QString &path, int depth, const std::vector<Module> &nodes,
+                    size_t parentIndex)
 {
     const auto &parentId = owner->sceneContext().id;
     for (const auto &sub : owner->subGraphNodes())
@@ -286,16 +334,43 @@ void Session::visit(PatchbayCanvas *owner, const QString &path, int depth, const
                 d.layout = entry->second;
         };
         applyLayout(cabinet.boundary);
-        for (const auto &port : graph->interfaceNodes())
+        // Group only the rack projection. The canvas and DSP keep their port
+        // order and IDs. Each EXT jack represents an adjacent pair of endpoints.
+        const auto &interfaces = graph->interfaceNodes();
+        for (const bool output : {false, true})
         {
-            const auto &external = port.externalPortId.empty() ? port.portId : port.externalPortId;
-            const bool send = port.direction == Core::Direction::output;
-            QString caption;
-            const auto label = interfaceLabel(port.type, port.name, &caption);
-            cabinet.boundary.sockets.push_back(
-                {{parentId, external}, label, port.kind, !send, true, port.portId, caption, port.name});
-            cabinet.boundary.sockets.push_back(
-                {{id, port.portId}, label, port.kind, send, true, port.portId, caption, port.name});
+            for (const bool midi : {false, true})
+            {
+                int channel = 0;
+                for (const auto &port : interfaces)
+                {
+                    if ((port.direction == Core::Direction::input) != output ||
+                        (port.kind == Core::PortKind::midi) != midi)
+                        continue;
+                    const auto &external = port.externalPortId.empty() ? port.portId : port.externalPortId;
+                    QString caption;
+                    const auto label = interfaceLabel(port.type, port.name, &caption);
+                    cabinet.boundary.sockets.push_back({{parentId, external},
+                                                        label,
+                                                        port.kind,
+                                                        output,
+                                                        true,
+                                                        port.portId,
+                                                        caption,
+                                                        port.name,
+                                                        channel});
+                    cabinet.boundary.sockets.push_back({{id, port.portId},
+                                                        label,
+                                                        port.kind,
+                                                        !output,
+                                                        true,
+                                                        port.portId,
+                                                        caption,
+                                                        port.name,
+                                                        channel});
+                    ++channel;
+                }
+            }
         }
         for (const auto &node : nodes)
         {
@@ -338,9 +413,23 @@ void Session::visit(PatchbayCanvas *owner, const QString &path, int depth, const
                 cabinet.devices.begin(), cabinet.devices.end(),
                 [&](const auto &left, const auto &right) { return position(left) < position(right); });
         }
+        // Mirror the next boundary only. The actual socket and routing identity
+        // stay with the child's @io, including for nested racks with equal names.
+        if (depth > 0)
+        {
+            Device box;
+            box.id = sub.id;
+            box.name = sub.name;
+            box.childContext = id;
+            box.layout = cabinet.boundary.layout;
+            for (const auto &socket : cabinet.boundary.sockets)
+                if (socket.key.context == parentId)
+                    box.sockets.push_back(socket);
+            cabinets_[parentIndex].devices.push_back(std::move(box));
+        }
         const auto childPath = cabinet.path;
         cabinets_.push_back(std::move(cabinet));
-        visit(graph, childPath, depth + 1, nodes);
+        visit(graph, childPath, depth + 1, nodes, cabinets_.size() - 1);
     }
 }
 
@@ -372,6 +461,12 @@ const Socket *Session::socket(const Endpoint &key) const
     return it == sockets_.end() ? nullptr : it->second;
 }
 
+const Endpoint *Session::boundaryPeer(const Endpoint &key) const
+{
+    const auto it = boundaryPeers_.find(key);
+    return it == boundaryPeers_.end() ? nullptr : it->second;
+}
+
 const Device *Session::device(const Id &context, const Id &client) const
 {
     for (const auto &cabinet : cabinets_)
@@ -397,6 +492,30 @@ QString Session::describe(const Endpoint &key) const
 {
     const auto it = descriptions_.find(key);
     return it == descriptions_.end() ? QString::fromStdString(key.port) : it->second;
+}
+
+Id Session::rackContext(const Endpoint &key) const
+{
+    if (!socket(key))
+        return {};
+    if (key.context != "main")
+        return key.context;
+    if (const auto *inside = boundaryPeer(key))
+        return inside->context;
+    return {};
+}
+
+std::vector<Endpoint> Session::connectionTargets(const Endpoint &key) const
+{
+    std::vector<Endpoint> targets;
+    const auto *from = socket(key);
+    if (!from || !from->online || connection(key))
+        return targets;
+    for (const auto &[peer, to] : sockets_)
+        if (peer.context == key.context && from->output != to->output && from->kind == to->kind &&
+            (from->output ? canConnect(key, peer) : canConnect(peer, key)))
+            targets.push_back(peer);
+    return targets;
 }
 
 void Session::watch(PatchbayCanvas *graph)
@@ -479,6 +598,8 @@ bool Session::setMuted(const Id &context, const Id &client, bool muted)
     if (!main_ || generation_ != main_->rackGeneration() || !applyMute)
         return false;
     const auto *entry = device(context, client);
+    if (entry && !entry->childContext.empty())
+        return setMuted(entry->childContext, "@io", muted);
     if (!entry || !entry->online || !applyMute(context, client, muted))
         return false;
     auto &layout = main_->rackLayout().cabinets[context].devices[client];
@@ -493,8 +614,11 @@ bool Session::setMuted(const Id &context, const Id &client, bool muted)
 
 void Session::setLayout(const Id &context, const Id &client, const DeviceLayout &layout)
 {
-    if (!main_ || generation_ != main_->rackGeneration() || !device(context, client))
+    const auto *entry = device(context, client);
+    if (!main_ || generation_ != main_->rackGeneration() || !entry)
         return;
+    if (!entry->childContext.empty())
+        return setLayout(entry->childContext, "@io", layout);
     auto &current = main_->rackLayout().cabinets[context].devices[client];
     if (current == layout)
         return;
@@ -512,13 +636,20 @@ void Session::moveDevice(const Id &context, const Id &client, int index)
         if (cabinet.context != context)
             continue;
         std::vector<Id> order;
+        int original = -1;
         for (const auto &d : cabinet.devices)
-            if (d.id != client)
+        {
+            if (!d.childContext.empty())
+                continue;
+            if (d.id == client)
+                original = int(order.size());
+            else
                 order.push_back(d.id);
-        if (order.size() == cabinet.devices.size() ||
-            (index >= 0 && index < int(cabinet.devices.size()) && cabinet.devices[index].id == client))
+        }
+        index = std::clamp(index, 0, int(order.size()));
+        if (original < 0 || original == index)
             return;
-        order.insert(order.begin() + std::clamp(index, 0, int(order.size())), client);
+        order.insert(order.begin() + index, client);
         main_->rackLayout().cabinets[context].order = std::move(order);
         main_->markProjectDirty();
         invalidate();

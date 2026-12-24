@@ -26,21 +26,20 @@
         showRack(context, 1408, 980);
         const auto cables = session->wires();
         expect(cables.size() == 16, "six devices with cross-cabinet audio and MIDI");
-        session->openWindow(context, true);
-        Rack::RackWindow *back{};
-        for (auto *widget : QApplication::topLevelWidgets())
-            if (auto *view = dynamic_cast<Rack::RackWindow *>(widget); view && view != rack)
-                back = view;
-        expect(back && QTest::qWaitForWindowExposed(back), "separate rear window");
-        back->resize(rack->size());
-        back->move(rack->pos() + QPoint(8, 4));
+        auto *back = session->openWindow(context);
+        expect(back == rack, "front and rear share one window per rack");
         back->setRear(true);
         back->raise();
         back->activateWindow();
         settle(480);
         auto rearSwitch = [&](const Id &owner, const Id &id) {
             if (back->target() != owner)
-                back->locate(owner);
+                back = session->openWindow(owner);
+            if (!back->rear())
+            {
+                back->setRear(true);
+                settle();
+            }
             for (auto *button : back->findChildren<QToolButton *>("rack.rocker"))
                 if (button->isVisible() &&
                     button->property("rack.context").toString().toStdString() == owner &&
@@ -52,7 +51,12 @@
         auto front = [&](const Id &id, const char *name) {
             const auto &owner = (id == deck || id == midi || id == mixer) ? sub : context;
             if (rack->target() != owner)
-                rack->locate(owner);
+                rack = session->openWindow(owner);
+            if (rack->rear())
+            {
+                rack->setRear(false);
+                settle();
+            }
             if (id == mixer)
             {
                 auto *scroll = rack->findChild<QScrollBar *>("rack.horizontal");
@@ -158,7 +162,8 @@
                "keyboard toggle changes only the selected cabinet");
         expect(session->wires() == cables && host.loadedModuleNodes_.size() == 6,
                "all cables and instances preserved");
-        rack->locate(context);
+        rack = session->openWindow(context);
+        rack->setRear(false);
         rack->raise();
         rack->activateWindow();
         settle(260);
@@ -177,8 +182,9 @@
                    "two windows share the active input and branch levels, muted branch is quiet");
         }
         capture(rack, "80-supply-front");
+        back = session->openWindow(context);
         back->resize(480, 776);
-        back->locate(context);
+        back->setRear(true);
         back->raise();
         back->activateWindow();
         settle(280);

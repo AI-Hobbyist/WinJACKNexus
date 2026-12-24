@@ -222,6 +222,10 @@
             expect(found && rack->socketCenter(key).has_value(), "reveal the real clipped socket");
         };
         const auto wide = rack->size();
+        auto *childRack = session->openWindow(nested);
+        expect(childRack && QTest::qWaitForWindowExposed(childRack), "nested rack owns its internal pins");
+        childRack->setRear(true);
+        rack->raise();
         rack->resize(580, 630);
         settle(180);
         expect(!rack->socketCenter(last), "clipped output is not a target");
@@ -231,8 +235,12 @@
                 for (const auto &socket : cab.boundary.sockets)
                     keys.push_back(socket.key);
             expect(keys.size() == 152, "each side appears once without a proxy");
+            childRack->resize(rack->size());
             for (const auto &key : keys)
-                visible(key);
+                if (key.context == nested)
+                    expect(childRack->reveal(key) && !rack->socketCenter(key), "child-only internal socket");
+                else
+                    visible(key);
             expect(before == session->wires() && host.loadedModuleNodes_.size() == 5,
                    "scrolling does not duplicate processors or wires");
         };
@@ -254,8 +262,8 @@
         expect(!tag.isNull(), "offscreen peer tag fits on the right mounting rail");
         QTest::mouseClick(rack, Qt::LeftButton, {}, tag);
         settle(90);
-        expect(rack->target() == nested && session->wires() == before,
-               "rail tag reveals the actual peer without connecting");
+        expect(rack->target() == context && session->wires() == before,
+               "rail tag reveals a child box inside its parent without connecting");
         noInnerScroll();
         rack->resize(wide);
         settle(130);

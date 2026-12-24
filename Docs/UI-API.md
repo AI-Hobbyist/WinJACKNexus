@@ -673,6 +673,13 @@ C::setAppearance(nameEditor, C::Appearance::digital);
 
 ## 机架面板与参数读数
 
+`ApplicationSettings::rackOpenInTabs() const noexcept` 返回所有子图共用的机架打开方式。`setRackOpenInTabs(bool)` 将偏好写入 `rackOpenMode`，值为 `tab` 或 `window`，变化时发出 `rackOpenInTabsChanged(bool)`。默认及未知值使用标签页。机架视图按完整子图路径复用，偏好只影响新开的视图。独立窗口和公共 `TabField` 内的页面分别保留正反面及滚动位置。
+
+公共 `UI::Controls::RackStyle` 提供两项绘制方法，调用后恢复画笔状态。
+
+- `drawSegmentNumber(QPainter &, const QRectF &, const QString &, const QColor &) const` 在给定范围等比绘制七段数字，支持小数点、减号和空格，无需安装字体。
+- `drawLoadDisplay(QPainter &, const QRectF &, const QString &label, std::span<const float> history, const QColor &color, bool physical) const` 接收从旧到新的百分比数据，末项为当前值。拟物外观使用段码和条形指示，数字外观使用圆环和最近 60 秒的曲线。每个位置对应一秒，负数或非有限值表示缺测，曲线在缺测处断开。
+
 `UI::Controls::RackStyle` 从当前公共主题快照解析机架颜色、间距、线缆和插头尺寸，`icon` 提供矢量图标，`apply` 绑定公共按钮颜色。主题切换后重建样式与图标。机架窗口复用 `AnimatedWidget` 的帧率和可见性控制，使用 `ScrollBarField`、`ConsoleKnob`、`ToggleField`、`ChoiceField` 和 `IconActionButton`。
 
 公共控件 `Controls::PowerButton(const PowerButtonStyle &, QWidget *)` 继承 `IconActionButton`。通过 `setPowerStyle` 传入主题中的面板、边框、开启、关闭、文字五种颜色。按键和鼠标切换或外部 `setChecked` 均同步矢量图标，屏蔽信号时同样生效。回读只需 `setChecked`，业务写入可绑定 `clicked`。自绘缩放画布使用 `Controls::drawPowerButton(painter, bounds, on, style)`，调用方保留命中、滚动、裁剪与业务提交。数字调音台将两种接口分别用于 FX 链和模块、AUX 总发送及各 AUX/Submix 发送。调用方提供可访问名称与本地化提示。
@@ -693,7 +700,7 @@ C::setAppearance(nameEditor, C::Appearance::digital);
 
 ### 机架快捷入口与节点图
 
-`TrayController::setQuickAccessRackMenu(QMenu *)` 把接线盘拥有的原生机架菜单绑定到当前和随后创建的快捷栏。传入空指针或销毁菜单会撤销绑定。标题、可访问名称与菜单语言同步。机架按钮跟随菜单动作可见性，在没有机架时隐藏。VST 和系统设备按钮仅在有可用条目时显示。菜单在显示时重新读取工程机柜，依据 context 定位，显式新窗口保留独立滚动位置。
+`TrayController::setQuickAccessRackMenu(QMenu *)` 把接线盘拥有的原生机架菜单绑定到当前和随后创建的快捷栏。传入空指针或销毁菜单会撤销绑定。标题、可访问名称与菜单语言同步。机架按钮跟随菜单动作可见性，在没有机架时隐藏。VST 和系统设备按钮仅在有可用条目时显示。菜单在显示时重新读取工程机柜，按父子顺序显示层级、编号与路径，依据完整 context 定位对应的标签页或窗口。
 
 接线盘使用现有 TabField 保存画布，隐藏页签，用 ActionButton 和原生子菜单显示单行的 `主图/父机架/子机架` 面包屑。路径按 context 构造，不能按显示名称或斜线切分。机架「节点图」恢复同一接线盘窗口并切到目标画布。定位节点时额外选中并滚到该节点，当前画布负责搜索、缩放与属性。
 

@@ -1,26 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 bool RackWindow::reveal(const Endpoint &endpoint)
 {
-    const auto key = endpoint;
     setRear(true);
     d->synchronize();
+    const auto key = d->resolveJack(endpoint);
     auto found = d->jacks.find(key);
     if (found == d->jacks.end())
         return false;
     const auto jack = found->second;
     d->select(jack.owner.context);
     const int x = d->x(jack.column);
-    if (jack.graph)
-    {
-        if (!jack.visible)
-            d->horizontal->setValue(d->horizontal->value() + jack.center.x() - width() / 2);
-    }
-    else if (x < 0 || x + d->width > width())
+    if (x < 0 || x + d->width > width())
         d->horizontal->setValue(d->columns[jack.column].offset);
     found = d->jacks.find(key);
     if (found == d->jacks.end())
         return false;
-    if (!jack.graph && !found->second.visible)
+    if (!found->second.visible)
     {
         const auto &column = d->columns.at(jack.column);
         auto *bar = column.vertical;
@@ -183,19 +178,44 @@ QString RackWindow::Impl::reject(const Endpoint &a, const Endpoint &b) const
 
 QString RackWindow::Impl::explain(const Endpoint &key) const
 {
+    const auto it = jacks.find(key);
+    if (it != jacks.end() && it->second.owner.device == "@io")
+    {
+        if (const auto *exterior = session->boundaryPeer(key))
+        {
+            const auto *extSocket = session->socket(*exterior);
+            auto text = session->describe(*exterior);
+            if (extSocket)
+            {
+                if (!extSocket->portName.isEmpty() && extSocket->portName != extSocket->label)
+                    text += "  ·  " + extSocket->portName;
+                text += "  ·  " + QString(extSocket->output ? "EXT-OUT" : "EXT-IN");
+                text += "  ·  " +
+                        (extSocket->kind == Core::PortKind::midi ? QStringLiteral("MIDI ")
+                                                                 : rackText("rack.audio", "Audio") + " ") +
+                        directionLabel(extSocket->output);
+                if (!extSocket->online)
+                    text += "  ·  " + rackText("rack.inactivePort", "Port unavailable");
+            }
+            if (session->conflict(*exterior))
+                text += "  ·  " + rackText("rack.conflict",
+                                           "Multiple external connections. Choose one cable in the menu.");
+            else if (const auto *extWire = session->connection(*exterior))
+                text += extWire->source == *exterior ? "  →  " + session->describe(extWire->target)
+                                                     : "  ←  " + session->describe(extWire->source);
+            if (const auto *inWire = session->connection(key))
+                text += "  ·  " + rackText("rack.inside", "Inside rack") +
+                        (inWire->source == key ? "  →  " + session->describe(inWire->target)
+                                               : "  ←  " + session->describe(inWire->source));
+            return text;
+        }
+    }
     const auto *socket = session->socket(key);
     auto text = session->describe(key);
     if (socket)
     {
         if (!socket->portName.isEmpty() && socket->portName != socket->label)
             text += "  ·  " + socket->portName;
-        const auto it = jacks.find(key);
-        if (it != jacks.end() && it->second.owner.device == "@io")
-        {
-            const bool local = it->second.owner.context == key.context;
-            text += "  ·  " + QString(local ? (socket->output ? "SEND" : "RETURN")
-                                            : (socket->output ? "EXT-OUT" : "EXT-IN"));
-        }
         text += "  ·  " +
                 (socket->kind == Core::PortKind::midi ? QStringLiteral("MIDI ")
                                                       : rackText("rack.audio", "Audio") + " ") +
@@ -253,13 +273,19 @@ void RackWindow::Impl::rotate(const Endpoint &key, std::optional<int> angle)
     const auto *device = session->device(owner.context, owner.device);
     if (!device)
         return;
-    auto layout = device->layout;
-    const auto id = plugKey(key, owner);
+    const bool box = !device->childContext.empty();
+    const Id targetContext = box ? device->childContext : owner.context;
+    const Id targetDevice = box ? Id("@io") : owner.device;
+    const auto *storage = box ? session->device(targetContext, targetDevice) : device;
+    if (!storage)
+        return;
+    auto layout = storage->layout;
+    const auto id = plugKey(key, owner, box);
     if (angle)
         layout.plugAngles[id] = (*angle % 360 + 360) % 360;
     else
         layout.plugAngles.erase(id);
-    session->setLayout(owner.context, owner.device, layout);
+    session->setLayout(targetContext, targetDevice, layout);
     synchronize();
 }
 
@@ -416,16 +442,6 @@ bool RackWindow::Impl::press(QMouseEvent *event)
     if (rear)
     {
         rebuildWires();
-
-        for (const auto &rail : graphRails)
-        {
-            if (pointer.x() >= rail.rect.left() && pointer.x() <= rail.rect.right() &&
-                pointer.y() >= top() && pointer.y() < rail.rect.top() && session->showGraph)
-            {
-                session->showGraph("main", {});
-                return true;
-            }
-        }
         for (const auto &marker : markers)
         {
             if (!marker.rect.contains(pointer))
@@ -440,7 +456,7 @@ bool RackWindow::Impl::press(QMouseEvent *event)
     }
     if (!rear || (!atSocket(pointer) && !atWire(pointer)))
         for (const auto &strip : strips)
-            if (!strip.io() && !strip.segment && strip.clip.contains(pointer) &&
+            if (!strip.io() && !strip.stageBox() && !strip.segment && strip.clip.contains(pointer) &&
                 QRect(strip.rect.x(), strip.rect.top(), strip.rect.width(), 40).contains(pointer))
             {
                 startMove(strip.key, pointer);
@@ -458,20 +474,28 @@ bool RackWindow::Impl::press(QMouseEvent *event)
         notify(explain(*focused));
         if (session->conflict(*focused) || (!wire && (!port || !port->online)))
             return true;
-        drag.emplace();
-        drag->anchor = *focused;
-        drag->start = pointer;
         if (wire)
         {
             selected = identityOf(*wire);
-            drag->existing = *wire;
-            if (event->modifiers().testFlag(Qt::AltModifier))
+            if (const auto found = leads.find(*selected); found != leads.end())
             {
-                const auto &lead = leads.at(*selected);
-                drag->angle = plugAngle((wire->source == *focused ? lead.from : lead.to).direction);
+                drag.emplace();
+                drag->anchor = *focused;
+                drag->start = pointer;
+                drag->existing = *wire;
+                if (event->modifiers().testFlag(Qt::AltModifier))
+                    drag->angle = plugAngle(
+                        (wire->source == *focused ? found->second.from : found->second.to).direction);
+                q->setCursor(Qt::ClosedHandCursor);
             }
         }
-        q->setCursor(Qt::ClosedHandCursor);
+        else
+        {
+            drag.emplace();
+            drag->anchor = *focused;
+            drag->start = pointer;
+            q->setCursor(Qt::ClosedHandCursor);
+        }
     }
     else
     {
@@ -643,24 +667,6 @@ bool RackWindow::Impl::key(QKeyEvent *event)
     return false;
 }
 
-std::optional<Endpoint> RackWindow::Impl::freeRailPort(QPoint pos) const
-{
-    if (!rear)
-        return {};
-    for (const auto &rail : graphRails)
-    {
-        if (!rail.rect.contains(pos))
-            continue;
-        const int row = (pos.y() - rail.rect.top()) / rail.rowHeight;
-        if (row >= int(rail.ports.size()))
-            continue;
-        const auto &key = rail.ports[row];
-        if (!session->connection(key) && QLineF(pos, rail.center(row)).length() <= style.socketRadius + 3)
-            return key;
-    }
-    return {};
-}
-
 void RackWindow::Impl::addGraphTargets(QMenu &menu, const Endpoint &key)
 {
     const auto *graph = session->canvas("main");
@@ -704,8 +710,7 @@ bool RackWindow::Impl::context(QContextMenuEvent *event)
     rebuildWires();
     const auto position = event->pos();
     const bool keyboard = event->reason() == QContextMenuEvent::Keyboard;
-    const auto rail = keyboard ? std::optional<Endpoint>{} : freeRailPort(position);
-    const auto socket = rail ? rail : (keyboard ? focused : atSocket(position));
+    const auto socket = keyboard ? focused : atSocket(position);
     const auto cable = socket ? std::optional<WireId>{} : atWire(position);
     if (socket || cable)
     {
@@ -714,64 +719,109 @@ bool RackWindow::Impl::context(QContextMenuEvent *event)
         QMenu menu(q);
         menu.addAction(QString(explain(key)).replace("&", "&&"))->setEnabled(false);
         menu.addSeparator();
-        bool connected = false;
-        for (const auto &wire : session->wires())
-        {
-            if (cable ? identityOf(wire) != *cable : wire.source != key && wire.target != key)
-                continue;
-            connected = true;
-            const auto peer = key == wire.source ? wire.target : wire.source;
-            auto *disconnect = menu.addAction(rackText("rack.disconnect", "Disconnect") + "   " +
-                                              QString(session->describe(peer)).replace("&", "&&"));
-            QObject::connect(disconnect, &QAction::triggered, q, [this, identity, wire] {
-                if (session && identity == generation)
-                    submit(wire, false);
-            });
-            if (jacks.contains(peer))
+        const auto populateActions = [&](QMenu &targetMenu, const Endpoint &targetKey, bool allowRotate,
+                                         std::optional<WireId> specificCable) {
+            bool connected = false;
+            for (const auto &wire : session->wires())
             {
-                auto *locate = menu.addAction(rackText("rack.goPeer", "Go to the other end"));
-                QObject::connect(locate, &QAction::triggered, q, [this, identity, peer] {
+                if (specificCable ? identityOf(wire) != *specificCable
+                                  : wire.source != targetKey && wire.target != targetKey)
+                    continue;
+                connected = true;
+                const auto peer = targetKey == wire.source ? wire.target : wire.source;
+                auto *disconnect = targetMenu.addAction(rackText("rack.disconnect", "Disconnect") + "   " +
+                                                        QString(session->describe(peer)).replace("&", "&&"));
+                QObject::connect(disconnect, &QAction::triggered, q, [this, identity, wire] {
                     if (session && identity == generation)
-                        focusSocket(peer);
+                        submit(wire, false);
                 });
+                const auto remoteContext = jacks.contains(peer) ? Id{} : session->rackContext(peer);
+                if (jacks.contains(peer) || (!remoteContext.empty() && session->openWindow) ||
+                    (remoteContext.empty() && session->showGraph))
+                {
+                    auto *locate = targetMenu.addAction(rackText("rack.goPeer", "Go to the other end"));
+                    QObject::connect(locate, &QAction::triggered, q, [this, identity, peer] {
+                        if (!session || identity != generation)
+                            return;
+                        if (jacks.contains(peer))
+                        {
+                            focusSocket(peer);
+                            return;
+                        }
+                        const auto targetContext = session->rackContext(peer);
+                        if (!targetContext.empty())
+                        {
+                            if (session->openWindow)
+                                if (auto *window = session->openWindow(targetContext))
+                                    window->reveal(peer);
+                        }
+                        else if (session->showGraph)
+                            session->showGraph(peer.context, {});
+                    });
+                }
             }
-        }
-        if (!connected)
-        {
-            auto *connect = menu.addMenu(rackText("rack.connectTo", "Connect to"));
-            if (rail)
-                addGraphTargets(*connect, key);
-            else
+            if (!connected)
             {
-                for (const auto &target : socketOrder)
-                    if (auto edge = pair(key, target))
+                auto *connect = targetMenu.addMenu(rackText("rack.connectTo", "Connect to"));
+                for (const auto &target : session->connectionTargets(targetKey))
+                    if (auto edge = pair(targetKey, target))
                     {
-                        auto *choice = connect->addAction(QString(session->describe(target)).replace("&", "&&"));
+                        auto *choice =
+                            connect->addAction(QString(session->describe(target)).replace("&", "&&"));
                         QObject::connect(choice, &QAction::triggered, q, [this, identity, wire = *edge] {
                             if (session && identity == generation)
                                 submit(wire, true);
                         });
                     }
+                if (targetKey.context == "main")
+                {
+                    const int before = connect->actions().size();
+                    QAction *separator = before ? connect->addSeparator() : nullptr;
+                    addGraphTargets(*connect, targetKey);
+                    if (separator && connect->actions().size() == before + 1)
+                        connect->removeAction(separator);
+                }
+                connect->setEnabled(!connect->isEmpty());
             }
-            connect->setEnabled(!connect->isEmpty());
-        }
-        else if (socket)
-        {
-            auto *angles = menu.addMenu(rackText("rack.rotate", "Rotate plug"));
-            const auto *edge = session->connection(key);
-            const auto &lead = leads.at(identityOf(*edge));
-            const int angle = plugAngle((key == edge->source ? lead.from : lead.to).direction);
-            for (int delta : {-90, -45, 45, 90, 180, 0})
+            else if (allowRotate)
             {
-                auto *choice =
-                    angles->addAction(delta ? QStringLiteral("%1%2°").arg(delta > 0 ? "+" : "").arg(delta)
-                                            : rackText("rack.autoAngle", "Follow cable"));
-                QObject::connect(choice, &QAction::triggered, q, [this, identity, key, angle, delta] {
-                    if (session && identity == generation)
-                        rotate(key, delta ? std::optional(angle + delta) : std::nullopt);
-                });
+                if (const auto *edge = session->connection(targetKey))
+                    if (const auto found = leads.find(identityOf(*edge)); found != leads.end())
+                    {
+                        auto *angles = targetMenu.addMenu(rackText("rack.rotate", "Rotate plug"));
+                        const auto &lead = found->second;
+                        const int angle =
+                            plugAngle((targetKey == edge->source ? lead.from : lead.to).direction);
+                        for (int delta : {-90, -45, 45, 90, 180, 0})
+                        {
+                            auto *choice = angles->addAction(
+                                delta ? QStringLiteral("%1%2°").arg(delta > 0 ? "+" : "").arg(delta)
+                                      : rackText("rack.autoAngle", "Follow cable"));
+                            QObject::connect(choice, &QAction::triggered, q,
+                                             [this, identity, targetKey, angle, delta] {
+                                                 if (session && identity == generation)
+                                                     rotate(targetKey, delta ? std::optional(angle + delta)
+                                                                             : std::nullopt);
+                                             });
+                        }
+                    }
             }
+        };
+        const auto jackIt = socket ? jacks.find(*socket) : jacks.end();
+        const bool isIoJack = jackIt != jacks.end() && jackIt->second.owner.device == "@io";
+        std::optional<Endpoint> exteriorKey;
+        if (isIoJack)
+            if (const auto *peer = session->boundaryPeer(*socket))
+                exteriorKey = *peer;
+        if (isIoJack && exteriorKey)
+        {
+            populateActions(menu, *exteriorKey, false, std::nullopt);
+            menu.addSeparator();
+            auto *insideMenu = menu.addMenu(rackText("rack.inside", "Inside rack"));
+            populateActions(*insideMenu, *socket, true, std::nullopt);
         }
+        else
+            populateActions(menu, key, socket.has_value(), cable);
         menu.exec(event->reason() == QContextMenuEvent::Keyboard && jacks.contains(key)
                       ? q->mapToGlobal(jacks.at(key).center)
                       : event->globalPos());
@@ -795,7 +845,6 @@ bool RackWindow::Impl::context(QContextMenuEvent *event)
         session->populateDeviceMenu(actions, context);
         actions.addSeparator();
         const auto *locate = actions.addAction(rackText("rack.graph", "Node graph"));
-        const auto *duplicate = actions.addAction(rackText("rack.newWindow", "Open in new window"));
         auto *undo = actions.addAction(style.icon(Icon::undo), rackText("rack.undo", "Undo cable edit"));
         auto *redo = actions.addAction(style.icon(Icon::redo), rackText("rack.redo", "Redo cable edit"));
         const auto identity = generation;
@@ -804,8 +853,6 @@ bool RackWindow::Impl::context(QContextMenuEvent *event)
             return true;
         if (choice == locate && session->showGraph)
             session->showGraph(context, {});
-        if (choice == duplicate && session->openWindow)
-            session->openWindow(context, true);
         if (choice == undo || choice == redo)
             history(choice == redo);
         return true;
@@ -843,10 +890,45 @@ bool RackWindow::Impl::tooltip(QHelpEvent *event)
                 text = portName(marker.key);
         if (text.isEmpty())
         {
-            if (auto rail = freeRailPort(event->pos()))
-                text = portName(*rail);
-            else if (auto port = atSocket(event->pos(), true))
-                text = portName(*port);
+            if (auto port = atSocket(event->pos(), true))
+            {
+                const auto it = jacks.find(*port);
+                const bool isIoJack = it != jacks.end() && it->second.owner.device == "@io";
+                if (isIoJack)
+                {
+                    if (const auto *exterior = session->boundaryPeer(*port))
+                    {
+                        text = portName(*exterior);
+                        if (const auto *extSocket = session->socket(*exterior))
+                            text += QStringLiteral("  ·  ") + (extSocket->output ? QStringLiteral("EXT-OUT")
+                                                                                 : QStringLiteral("EXT-IN"));
+                        if (const auto *extWire = session->connection(*exterior))
+                        {
+                            const auto &peer =
+                                extWire->source == *exterior ? extWire->target : extWire->source;
+                            text += extWire->source == *exterior ? "\n→ " + session->describe(peer)
+                                                                 : "\n← " + session->describe(peer);
+                        }
+                        if (const auto *inWire = session->connection(*port))
+                        {
+                            const auto &peer = inWire->source == *port ? inWire->target : inWire->source;
+                            text += "\n" + rackText("rack.inside", "Inside rack") +
+                                    (inWire->source == *port ? " → " : " ← ") + session->describe(peer);
+                        }
+                    }
+                }
+                if (text.isEmpty())
+                {
+                    text = portName(*port);
+                    if (const auto *wire = session->connection(*port))
+                    {
+                        const auto &peer = wire->source == *port ? wire->target : wire->source;
+                        if (!jacks.contains(peer))
+                            text += wire->source == *port ? "\n→ " + session->describe(peer)
+                                                          : "\n← " + session->describe(peer);
+                    }
+                }
+            }
             else if (auto wire = atWire(event->pos()))
                 text = session->describe(wire->first) + "\n→ " + session->describe(wire->second);
         }

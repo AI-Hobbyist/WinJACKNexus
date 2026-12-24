@@ -9,12 +9,12 @@ void RackWindow::Impl::paint(QPainter &p)
         clock.connected ? rackText("rack.connected", "JACK connected") : rackText("rack.offline", "Offline");
     p.fillRect(0, 0, w, Style::toolbar, style.header);
     p.fillRect(0, Style::toolbar - 1, w, 1, style.edge);
-    const int end = windowButton->x() - style.gap;
+    const int end = addButton->x() - style.gap;
     if (end > 390)
     {
         const int boundary = style.gap + 104;
-        label(p, {style.gap + 44.0, 1, 68, 46}, q->windowTitle(), style.text, Face::title, Qt::AlignCenter,
-              true);
+        label(p, {style.gap + 44.0, 1, 68, 46}, rackText("rack.title", "Rack"), style.text, Face::title,
+              Qt::AlignCenter, true);
         p.fillRect(boundary + 12, 10, 1, 28, style.edge);
         const int reserved = clock.connected && end > 620 ? 235 : 0;
         label(p, QRect(boundary + 27, 0, end - boundary - 28 - reserved, Style::toolbar),
@@ -74,10 +74,7 @@ void RackWindow::Impl::paint(QPainter &p)
         p.restore();
     }
     if (rear)
-    {
-        paintGraphRails(p);
         drawWires(p);
-    }
     if (moving && !insertion.isEmpty())
         p.fillRect(insertion, style.accent);
     if (cabinets.empty())
@@ -95,7 +92,7 @@ void RackWindow::Impl::paint(QPainter &p)
     const auto caption = message ? status
                                  : state + "     ·     " +
                                        rackText("rack.position", "Cabinet {number} / {count}",
-                                                {{"number", cabinets.empty() ? 0 : currentIndex + 1},
+                                                {{"number", active() ? currentIndex + 1 : 0},
                                                  {"count", int(cabinets.size())}});
     label(p, QRect(style.gap + 18, footer, message ? w - 2 * style.gap - 20 : w / 2 - 40, Style::status),
           caption, style.text);
@@ -121,7 +118,7 @@ void RackWindow::Impl::paintHeading(QPainter &p, int index)
     p.fillRect(left + 65, y + 9, 1, 18, style.edge);
     label(p, QRect(left + 81, y, width - 288, 36), cabinet.path, style.text, Face::title,
           Qt::AlignVCenter | Qt::AlignLeft, true);
-    const int part = index - groupStarts[column.group] + 1;
+    const int part = index + 1;
     const auto [in, out] = banks(cabinet.boundary, true);
     const auto detail = column.io ? rackText("rack.io", "Rack I/O")
                                   : rackText("rack.summary", "{in} in  /  {out} out   ·   {devices} devices",

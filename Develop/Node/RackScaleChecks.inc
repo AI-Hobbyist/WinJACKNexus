@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-    void graphRails()
+    void externalConnections()
     {
         root = addCabinet(main, QStringLiteral("录音"));
+        expect(root->addInterfaceNode("midi_out", {}), "match the default MIDI input with an output");
         for (int i = 2; i < 12; ++i)
         {
             expect(root->addInterfaceNode("audio_in", {}), "rack input");
             if (i < 10)
                 expect(root->addInterfaceNode("audio_out", {}), "rack output");
         }
-        split = insert(root, "mod_signal_splitter");
-        wire(root, boundary(root, "audio_in", 0), port(root, split, false, 0));
-        wire(root, port(root, split, true, 0), boundary(root, "audio_out", 0));
+        comp = insert(root, "mod_compressor");
         auto snapshot = main->snapshot();
         auto &client = snapshot.clients.emplace_back();
         client.name = client.id = "Studio";
@@ -38,75 +37,130 @@
         showRack(root->sceneContext().id, 1720, 930);
         rack->setRear(true);
         settle(550);
-        const auto first = center(left.front());
-        const auto last = center(right.back());
-        expect(first.x() < center(endpoint(main, boundary(root, "audio_in", 0))).x() &&
-                   last.x() > center(endpoint(root, port(root, split, true, 0))).x(),
-               "main graph jacks flank the rack group");
-        expect(center(left.back()).x() == first.x() && center(right.front()).x() == last.x(),
-               "one column per side at full height");
-        capture(rack, "graph-rails");
-        QHelpEvent tip(QEvent::ToolTip, first, rack->mapToGlobal(first));
-        QApplication::sendEvent(rack, &tip);
-        expect(QToolTip::text() == "Send 1", "external peer name only");
-        QToolTip::hideText();
-        rack->resize(rack->width(), 560);
-        settle(450);
-        expect(center(left.back()).x() < center(left.front()).x() &&
-                   center(right.back()).x() > center(right.front()).x(),
-               "extra columns grow outward");
-        capture(rack, "graph-rails-short");
-        const auto start = center(left.front());
-        const auto other = center(left.back());
-        const auto drop = QPoint(start.x() + 240, 475);
-        mouse(QEvent::MouseButtonPress, start);
-        mouse(QEvent::MouseMove, drop);
-        mouse(QEvent::MouseButtonRelease, drop);
+        expect(!rack->socketCenter(left.front()) && !rack->socketCenter(right.front()),
+               "external device ports do not create side rails");
+        const auto internal = endpoint(root, boundary(root, "audio_in", 0));
+        capture(rack, "stage-box-external");
+        for (const bool input : {true, false})
+        {
+            const auto &peers = input ? left : right;
+            const auto ext = endpoint(main, boundary(root, input ? "audio_in" : "audio_out", 0));
+            const auto point = center(ext);
+            const auto local = endpoint(root, boundary(root, input ? "audio_in" : "audio_out", 0));
+            expect(center(local) == point && session->boundaryPeer(local) &&
+                       *session->boundaryPeer(local) == ext && !session->connection(local),
+                   "the same EXT jack exposes independent inside and outside endpoints");
+            const auto peerName = input ? QStringLiteral("Send ") : QStringLiteral("Return ");
+            QHelpEvent tip(QEvent::ToolTip, point, rack->mapToGlobal(point));
+            QApplication::sendEvent(rack, &tip);
+            expect(QToolTip::text().contains(peerName + "1"), "EXT tooltip identifies external peer");
+            QToolTip::hideText();
+            auto contextMenu = [&](auto select) {
+                QTimer::singleShot(120, rack, [select] {
+                    auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+                    expect(menu && menu->isVisible(), "right click on EXT opens a native menu");
+                    select(menu);
+                });
+                QContextMenuEvent context(QContextMenuEvent::Mouse, point, rack->mapToGlobal(point));
+                QApplication::sendEvent(rack, &context);
+                settle(160);
+            };
+            contextMenu([&](QMenu *menu) {
+                if (input)
+                    capture(menu, "stage-box-ext-occupied");
+                for (auto *action : menu->actions())
+                    if (action->isEnabled() && action->text().startsWith(patchText("rack.disconnect", "Disconnect")))
+                    {
+                        QTest::mouseClick(menu, Qt::LeftButton, {}, menu->actionGeometry(action).center());
+                        return;
+                    }
+                expect(false, "occupied EXT offers disconnect");
+            });
+            expect(!session->connection(peers.front()) && !session->connection(ext),
+                   "occupied EXT can be disconnected from the stage box");
+            contextMenu([&](QMenu *menu) {
+                QMenu *targets = nullptr;
+                QMenu *inside = nullptr;
+                for (auto *action : menu->actions())
+                {
+                    if (action->text() == patchText("rack.connectTo", "Connect to"))
+                        targets = action->menu();
+                    if (action->text() == patchText("rack.inside", "Inside rack"))
+                        inside = action->menu();
+                }
+                expect(targets && inside, "free EXT offers Connect to separately from local wiring");
+                if (input)
+                    capture(menu, "stage-box-ext-free");
+                QMenu *device = nullptr;
+                for (auto *action : targets->actions())
+                    if (action->menu() && action->menu()->title() == "Studio")
+                        device = action->menu();
+                expect(device, "external ports grouped by client");
+                QAction *choice = nullptr;
+                for (auto *action : device->actions())
+                {
+                    const auto name = action->text();
+                    expect(name.startsWith(peerName) && name != peerName + "3" &&
+                               name != peerName + (input ? "13" : "10"),
+                           "exclude MIDI, wrong direction and occupied ports");
+                    if (name == peerName + "2")
+                        choice = action;
+                }
+                expect(choice, "free external audio port available");
+                targets->popup(menu->mapToGlobal(menu->actionGeometry(targets->menuAction()).topRight()));
+                settle(90);
+                device->popup(targets->mapToGlobal(targets->actionGeometry(device->menuAction()).topRight()));
+                settle(120);
+                capture(device, input ? "stage-box-sends" : "stage-box-returns");
+                QTest::mouseClick(device, Qt::LeftButton, {}, device->actionGeometry(choice).center());
+                targets->close();
+                menu->close();
+            });
+            const auto *edge = session->connection(ext);
+            expect(edge && edge->source == (input ? peers[1] : ext) &&
+                       edge->target == (input ? ext : peers[1]) && center(ext) == point,
+                   "right click connects the selected external port to the original EXT jack");
+            expect(!session->connection(local), "externally connected jack remains free for a local cable");
+        }
+        capture(rack, "stage-box-exterior-only");
+        for (const bool input : {true, false})
+        {
+            const auto effectPort = endpoint(root, port(root, comp, !input, 0));
+            const auto inside = endpoint(root, boundary(root, input ? "audio_in" : "audio_out", 0));
+            const auto outside = *session->boundaryPeer(inside);
+            const auto start = center(effectPort);
+            const auto end = center(outside);
+            mouse(QEvent::MouseButtonPress, start);
+            mouse(QEvent::MouseMove, (start + end) / 2);
+            mouse(QEvent::MouseMove, end);
+            mouse(QEvent::MouseButtonRelease, end);
+            const auto *local = session->connection(effectPort);
+            const auto *remote = session->connection(outside);
+            expect(local && local->source == (input ? inside : effectPort) &&
+                       local->target == (input ? effectPort : inside) && remote &&
+                       remote->source == (input ? left[1] : outside) &&
+                       remote->target == (input ? outside : right[1]),
+                   "dragging a compressor port to the wired EXT jack preserves the external connection");
+        }
+        settle(400);
+        capture(rack, "stage-box-reconnected");
+        const auto input = endpoint(main, boundary(root, "audio_in", 0));
+        const auto jack = center(input);
+        expect(main->editConnection(left[1].port, input.port, false), "disconnect outside from main graph");
         settle();
-        expect(!session->connection(left.front()) && session->connection(right.front()),
-               "dragging a side plug disconnects only its own route");
-        expect(center(left.back()) == other, "disconnect does not move the other jacks");
-        QHelpEvent freeTip(QEvent::ToolTip, start, rack->mapToGlobal(start));
-        QApplication::sendEvent(rack, &freeTip);
-        expect(QToolTip::text() == "Sub Graph Audio In 1", "empty jack retains its local name");
+        expect(!session->connection(input) && session->connection(internal) && center(input) == jack,
+               "external disconnect frees only the exterior of the same EXT jack");
+        expect(main->editConnection(left.front().port, input.port, true), "repatch directly on main graph");
+        settle();
+        const auto *external = session->connection(input);
+        expect(external && external->source == left.front() && session->connection(internal),
+               "external graph change reaches the rack without a manual refresh");
+        QHelpEvent tip(QEvent::ToolTip, jack, rack->mapToGlobal(jack));
+        QApplication::sendEvent(rack, &tip);
+        expect(QToolTip::text().contains("Send 1") && !QToolTip::text().contains("Send 2"),
+               "the EXT tooltip follows the live source");
         QToolTip::hideText();
-        settle(350);
-        capture(rack, "graph-rails-empty");
-        QTimer::singleShot(160, rack, [&] {
-            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
-            expect(menu && menu->isVisible(), "right click on empty jack opens a menu");
-            auto *targets = menu->actions().last()->menu();
-            expect(targets && targets->actions().size() == 1, "one compatible main device");
-            auto *device = targets->actions().front()->menu();
-            expect(device && device->title() == "Studio", "grouped by device");
-            QAction *send{};
-            for (auto *action : device->actions())
-            {
-                const auto name = action->text();
-                expect(name.startsWith("Send ") && name != "Send 3" && name != "Send 13",
-                       "skip wrong direction, MIDI and occupied outputs");
-                if (name == "Send 2")
-                    send = action;
-            }
-            expect(send, "free audio output available");
-            targets->popup(menu->mapToGlobal(menu->actionGeometry(menu->actions().last()).topRight()));
-            settle(90);
-            device->popup(targets->mapToGlobal(targets->actionGeometry(targets->actions().front()).topRight()));
-            settle(120);
-            capture(device, "graph-rails-targets");
-            QTest::mouseClick(device, Qt::LeftButton, {}, device->actionGeometry(send).center());
-            // The test opened the two submenus independently with popup().
-            targets->close();
-            menu->close();
-        });
-        QContextMenuEvent context(QContextMenuEvent::Mouse, start, rack->mapToGlobal(start));
-        QApplication::sendEvent(rack, &context);
-        settle(300);
-        const auto *edge = session->connection(left[1]);
-        expect(edge && edge->target == endpoint(main, boundary(root, "audio_in", 0)) &&
-                   center(left[1]) == start && center(left.back()) == other,
-               "menu reconnects the same slot to the selected main graph port");
-        capture(rack, "graph-rails-reconnected");
+        report("PASS external EXT-IN / EXT-OUT context menu and routing");
     }
 
     void numberedPorts()

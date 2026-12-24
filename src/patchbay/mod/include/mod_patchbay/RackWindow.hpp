@@ -10,9 +10,8 @@ namespace WinJACKNexus::Patchbay::Rack
 class MOD_PATCHBAY_API RackWindow final : public UI::AnimatedWidget
 {
   public:
-    explicit RackWindow(Session *session, QWidget *owner = nullptr);
+    RackWindow(Session *session, const Id &context, QWidget *owner = nullptr);
     ~RackWindow() override;
-    void locate(const Id &context);
     const Id &target() const;
     void setRear(bool enabled);
     bool rear() const;

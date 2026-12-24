@@ -184,6 +184,198 @@ class GraphBreadcrumbs final : public QObject
     bool pending_{};
 };
 
+class RackWindows final : public QObject
+{
+  public:
+    explicit RackWindows(Rack::Session *session) : QObject(session), session_(session) {}
+
+    ~RackWindows() override
+    {
+        auto views = std::move(views_);
+        views_.clear();
+        if (auto *frame = tabs_.data())
+        {
+            tabs_.clear();
+            frame->removeEventFilter(this);
+            delete frame;
+        }
+        for (const auto &[context, view] : views)
+            if (view)
+            {
+                view->removeEventFilter(this);
+                delete view.data();
+            }
+    }
+
+    Rack::RackWindow *open(const std::string &context, bool inTabs)
+    {
+        if (!session_)
+            return nullptr;
+        if (const auto it = views_.find(context); it != views_.end())
+        {
+            if (it->second)
+            {
+                auto *view = it->second.data();
+                activate(view);
+                return view;
+            }
+            views_.erase(it);
+        }
+        if (inTabs)
+        {
+            ensureTabs();
+            auto *view = new Rack::RackWindow(session_, context, tabs_);
+            views_[context] = view;
+            connect(view, &QWidget::windowTitleChanged, this, [this] { syncTabs(); });
+            tabs_->addTab(view, QString{});
+            activate(view);
+            return view;
+        }
+        auto *view = new Rack::RackWindow(session_, context, nullptr);
+        views_[context] = view;
+        view->installEventFilter(this);
+        activate(view);
+        return view;
+    }
+
+    void close(const std::string &context)
+    {
+        const auto it = views_.find(context);
+        if (it == views_.end())
+            return;
+        const QPointer<Rack::RackWindow> view = it->second;
+        views_.erase(it);
+        if (!view)
+            return;
+        if (tabs_)
+        {
+            const int index = tabs_->indexOf(view);
+            if (index >= 0)
+            {
+                tabs_->removeTab(index);
+                view->hide();
+                view->deleteLater();
+                if (tabs_->count() == 0)
+                {
+                    auto *frame = tabs_.data();
+                    tabs_.clear();
+                    frame->close();
+                }
+                else
+                    syncTabs();
+                return;
+            }
+        }
+        view->close();
+    }
+
+  private:
+    bool eventFilter(QObject *object, QEvent *event) override
+    {
+        if (event->type() == QEvent::Close)
+        {
+            if (object == tabs_)
+            {
+                auto *frame = tabs_.data();
+                tabs_.clear();
+                for (int i = 0; i < frame->count(); ++i)
+                    if (auto *view = dynamic_cast<Rack::RackWindow *>(frame->widget(i)))
+                        if (const auto it = views_.find(view->target());
+                            it != views_.end() && it->second == view)
+                            views_.erase(it);
+            }
+            else if (auto *view = dynamic_cast<Rack::RackWindow *>(object))
+            {
+                if (const auto it = views_.find(view->target()); it != views_.end() && it->second == view)
+                    views_.erase(it);
+            }
+        }
+        return QObject::eventFilter(object, event);
+    }
+
+    void ensureTabs()
+    {
+        if (tabs_)
+            return;
+        tabs_ = new WinJACKNexus::UI::Controls::TabField(nullptr);
+        tabs_->setObjectName("patchbay.rackTabs");
+        tabs_->setAttribute(Qt::WA_DeleteOnClose);
+        tabs_->setTabsClosable(true);
+        tabs_->setMinimumSize(480, 440);
+        if (const auto *screen = tabs_->screen())
+        {
+            const auto available = screen->availableGeometry().size();
+            tabs_->resize(
+                QSize(2068, 1044).boundedTo(available - QSize(64, 84)).expandedTo(tabs_->minimumSize()));
+        }
+        tabs_->installEventFilter(this);
+        connect(tabs_, &QTabWidget::tabCloseRequested, this, [this](int index) {
+            if (tabs_)
+                if (auto *view = dynamic_cast<Rack::RackWindow *>(tabs_->widget(index)))
+                    close(view->target());
+        });
+        connect(tabs_, &QTabWidget::currentChanged, this, [this](int) { syncTabs(); });
+    }
+
+    void syncTabs()
+    {
+        if (!tabs_)
+            return;
+        const auto *cabinets = session_ ? &session_->cabinets() : nullptr;
+        for (int i = 0; i < tabs_->count(); ++i)
+        {
+            auto *view = dynamic_cast<Rack::RackWindow *>(tabs_->widget(i));
+            if (!view)
+                continue;
+            QString label = view->windowTitle();
+            QString tip = label;
+            if (cabinets)
+            {
+                for (int k = 0; k < int(cabinets->size()); ++k)
+                {
+                    if ((*cabinets)[k].context == view->target())
+                    {
+                        const auto number = QStringLiteral("R%1").arg(k + 1, 2, 10, QLatin1Char('0'));
+                        const auto name =
+                            (*cabinets)[k].name.isEmpty() ? (*cabinets)[k].path : (*cabinets)[k].name;
+                        label = number + QStringLiteral(" ") + name;
+                        tip = (*cabinets)[k].path.isEmpty() ? label : (*cabinets)[k].path;
+                        break;
+                    }
+                }
+            }
+            tabs_->setTabText(i, label.replace("&", "&&"));
+            tabs_->setTabToolTip(i, tip);
+        }
+        if (auto *current = tabs_->currentWidget())
+            tabs_->setWindowTitle(current->windowTitle());
+    }
+
+    void activate(Rack::RackWindow *view)
+    {
+        if (!view)
+            return;
+        QWidget *host = view;
+        if (tabs_ && tabs_->indexOf(view) >= 0)
+        {
+            tabs_->setCurrentWidget(view);
+            syncTabs();
+            host = tabs_;
+        }
+        if (host->isMinimized())
+            host->showNormal();
+        else
+            host->show();
+        host->raise();
+        host->activateWindow();
+        view->setFocus(Qt::OtherFocusReason);
+    }
+
+    QPointer<Rack::Session> session_;
+    QPointer<WinJACKNexus::UI::Controls::TabField> tabs_;
+    std::map<std::string, QPointer<Rack::RackWindow>> views_;
+};
+
 void populateQuickRackMenu(QMenu *menu, Rack::Session *session)
 {
     menu->clear();
@@ -196,27 +388,21 @@ void populateQuickRackMenu(QMenu *menu, Rack::Session *session)
         return;
     }
     menu->addSection(patchText("rack.projectCabinets", "Project cabinets"));
-    auto fill = [&](QMenu *group, bool separate) {
-        int number = 0;
-        for (const auto &cabinet : session->cabinets())
-        {
-            ++number;
-            const auto label = QStringLiteral("R%1    ").arg(number, 2, 10, QLatin1Char('0')) +
-                               QString(cabinet.depth * 2, ' ') +
-                               (cabinet.depth ? QStringLiteral("└ ") : QString{}) +
-                               QString(cabinet.path).replace("&", "&&");
-            auto *entry = group->addAction(label);
-            entry->setData(QString::fromStdString(cabinet.context));
-            QObject::connect(entry, &QAction::triggered, session,
-                             [session, id = cabinet.context, project = session->generation(), separate] {
-                                 session->refresh();
-                                 if (project == session->generation() && session->device(id, "@io") &&
-                                     session->openWindow)
-                                     session->openWindow(id, separate);
-                             });
-        }
-    };
-    fill(menu, false);
-    menu->addSeparator();
-    fill(menu->addMenu(patchText("rack.newWindow", "Open in new window")), true);
+    int number = 0;
+    for (const auto &cabinet : session->cabinets())
+    {
+        ++number;
+        const auto label =
+            QStringLiteral("R%1    ").arg(number, 2, 10, QLatin1Char('0')) + QString(cabinet.depth * 2, ' ') +
+            (cabinet.depth ? QStringLiteral("└ ") : QString{}) + QString(cabinet.path).replace("&", "&&");
+        auto *entry = menu->addAction(label);
+        entry->setData(QString::fromStdString(cabinet.context));
+        QObject::connect(entry, &QAction::triggered, session,
+                         [session, id = cabinet.context, project = session->generation()] {
+                             session->refresh();
+                             if (project == session->generation() && session->device(id, "@io") &&
+                                 session->openWindow)
+                                 session->openWindow(id);
+                         });
+    }
 }

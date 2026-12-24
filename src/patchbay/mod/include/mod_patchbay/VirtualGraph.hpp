@@ -2,6 +2,8 @@
 #pragma once
 #include <WinJACKNexus/Node/ProcessingApi.h>
 #include <WinJACKNexus/Common/ControlDeckProcessor.hpp>
+#include <WinJACKNexus/Common/Timer.hpp>
+#include <mod_patchbay/SubgraphTiming.hpp>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -70,6 +72,7 @@ class VirtualGraph final
         void *instance{};
         const WjnNodeVirtualApiV1 *api{};
         PowerHandle power;
+        std::string context;
     };
     struct Route
     {
@@ -150,6 +153,17 @@ class VirtualGraph final
         return state_->peaks[index].exchange(-1.0f, std::memory_order_relaxed);
     }
 
+    ProcessingTime processingTime(const std::string &context) const noexcept
+    {
+        if (state_)
+        {
+            const auto found = state_->timings.find(context);
+            if (found != state_->timings.end())
+                return found->second.published.load(std::memory_order_relaxed);
+        }
+        return {};
+    }
+
     bool begin(uint32_t frames) noexcept
     {
         if (!state_ || frames > state_->maxFrames)
@@ -197,9 +211,21 @@ class VirtualGraph final
             return;
         for (auto *device : state_->power)
             device->beginBlock(state_->gainStep, frames);
+        // The topological order can interleave parents and children. Time
+        // contiguous runs, including routes and junctions, exactly once.
+        SubgraphTiming *running = nullptr;
+        int64_t start = 0;
         for (const auto index : state_->schedule)
         {
             auto &operation = state_->operations[index];
+            if (running != operation.timing)
+            {
+                const auto now = Common::CpuClock::now().ticks;
+                if (running)
+                    running->blockTicks += now - start;
+                running = operation.timing;
+                start = now;
+            }
             for (const auto &route : operation.incoming)
             {
                 auto &source = state_->buffers[route.first];
@@ -260,6 +286,14 @@ class VirtualGraph final
             for (const auto slot : operation.monitorAfter)
                 state_->publish(slot, frames, power, true);
         }
+        if (running)
+            running->blockTicks += Common::CpuClock::now().ticks - start;
+        state_->windowFrames += frames;
+        const bool publish = state_->windowFrames >= state_->sampleRate;
+        for (auto *timing : state_->childFirst)
+            timing->finishBlock(state_->msPerTick, publish);
+        if (publish)
+            state_->windowFrames = 0;
     }
 
   private:
@@ -317,6 +351,7 @@ class VirtualGraph final
         std::vector<std::size_t> midiOutputSlots;
         std::vector<std::size_t> monitorBefore;
         std::vector<std::size_t> monitorAfter;
+        SubgraphTiming *timing{};
     };
     struct State
     {
@@ -333,6 +368,21 @@ class VirtualGraph final
 
         float gainStep{};
         std::vector<Power *> power;
+        std::map<std::string, SubgraphTiming> timings;
+        std::vector<SubgraphTiming *> childFirst;
+        double msPerTick{}, sampleRate{};
+        uint64_t windowFrames{};
+
+        SubgraphTiming *timingFor(const std::string &context)
+        {
+            if (context.empty() || context == "main")
+                return nullptr;
+            auto [it, added] = timings.try_emplace(context);
+            const auto slash = context.rfind('/');
+            if (added && slash != std::string::npos)
+                it->second.parent = timingFor(context.substr(0, slash));
+            return &it->second;
+        }
 
         // Rewiring a different device must not forget an outstanding Note On.
         // Only transfer the ledger for the same port and exact runtime instance.
@@ -403,6 +453,8 @@ class VirtualGraph final
             if (!std::isfinite(topology.sampleRate) || topology.sampleRate <= 0.0)
                 return fail("Invalid virtual sample rate");
             gainStep = float(1.0 / std::max(1.0, topology.sampleRate * 0.005));
+            sampleRate = topology.sampleRate;
+            msPerTick = 1000.0 / Common::CpuClock::frequency();
             std::map<std::string, std::size_t> owners;
             for (const auto &processor : topology.processors)
             {
@@ -413,6 +465,7 @@ class VirtualGraph final
                     return fail("Invalid or duplicate virtual processor");
                 }
                 operations.push_back({processor});
+                operations.back().timing = timingFor(processor.context);
             }
             buffers.resize(topology.ports.size());
             peaks = std::make_unique<std::atomic<float>[]>(topology.ports.size());
@@ -438,6 +491,7 @@ class VirtualGraph final
                     owner = owners.emplace(ownerId, operations.size()).first;
                     operations.emplace_back();
                     operations.back().processor.power = port.power;
+                    operations.back().timing = timingFor(port.owner);
                 }
                 if (owner == owners.end())
                 {
@@ -497,6 +551,10 @@ class VirtualGraph final
                     operation.midiOutputSlots.push_back(index);
                 }
             }
+            // Every child path sorts after its parent. Compile this order
+            // before activation so there are no map lookups in the callback.
+            for (auto it = timings.rbegin(); it != timings.rend(); ++it)
+                childFirst.push_back(&it->second);
             for (const auto &operation : operations)
                 if (auto *device = operation.processor.power.get())
                     power.push_back(device);

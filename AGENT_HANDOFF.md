@@ -340,3 +340,21 @@ MANUAL/PENDING 退出程序后覆盖 ui.dll 和 mod_patchbay.dll。未安装到�
 - Final Release build/24 analyzer-loudness cases passed,17 real-window/menu shows. Excess default red, theme override, five LUT palettes/defaultRainbow, onlyCustom theme data, -72..+12 scale/0 saturation, modes/grids, reference DSP, auto silence reset and background CSV verified. Dependency exports38+3 DLLs passed. Peak/category/routing/broadcast GUI regressions remain passing as detailed in delivery record.
 - Manual JACK/hardware/hearing/install acceptance SKIPPED by user instruction, never PASS. No app/audio processes started/stopped, no installed files overwritten. No remaining implementation or automatic delivery work; user may apply overlay following instructions. No quota handoff (latest reliable28% used/10080-minute pool).
 - Preserve unrelated .omc/, midi_tools_node_ref/, themes/Furina/, themes/org.eryth.furina.wjnskin. No new stages are implied.
+
+## 2026-12-24 Penpot MCP 连接检查（COMPLETED）
+只读查询 PASS，当前页返回 13 个顶层对象，结果见会话。未测试写入，无已知问题或后续步骤。未构建。main 仅本地更新 AGENT_HANDOFF.md，未提交或推送，原有未跟踪项保留。
+
+## 2026-12-24 Penpot 接口箱前面板（COMPLETED）
+- agy 按安装皮肤 org.genshin.furina-nocturne 与 Qt 绘制规则修订新建文件 3 / 子图机架 · 接口箱与分页。两版静态设计与 WJN / Rack 四个本地组件已完成，逐板导出 PASS，证据见会话。32 入 16 出及负载为示例。无已知越界。未实现运行时或分页交互，无构建测试。若后续实施，优先复用 Qt 公共控件，缺失才新增。
+- main 仅本地更新 AGENT_HANDOFF.md，未提交推送，保留原未跟踪项。无剩余设计步骤。
+
+## 2026-12-24 子图耗时设计（COMPLETED）
+- agy 在上述两版固定监控区设计平均与峰值耗时，Penpot 已应用。两组导出 PASS，见会话。0.83 / 1.26 ms 为示例，未接入统计，未构建，无剩余设计步骤。main 仅更新本地 AGENT_HANDOFF.md，未提交推送，原未跟踪项保留。
+
+## 2026-12-25 子图接口箱、分页与 EXT 接线（IN_PROGRESS）
+
+- 用户已确认的决策见 WJN_RACK_VIEW_DEVELOPMENT_PLAN.md 首节。原机架把多个子图和主图端口列铺在同一视图，内外两端分列。现按完整路径复用单个子图视图，默认新标签页，可统一设为新窗口。父子菜单、子机架入口和节点定位保留。每路 EXT 同址展示内外两端，右键外接直接修改直属父图，外侧占用指示与内部拖线独立。工程与端口 ID 不改。
+- 改动涉及 src/patchbay/mod 的 Library、VirtualGraph、SubgraphTiming、RackSession、RackGeometry、RackWindow 及机架绘制和交互文件，src/ui 的 RackStyle 与 ApplicationSettings，四语言 locate 及清单，Develop/Node/Rack* 检查、UI-API、机架计划与指南和本地 Wiki 源。Codex 完成处理、路由及测试，agy 实施前端。段码由公共库矢量绘制，无字体依赖。
+- PASS 现有 build 下的 x64 Release 增量构建和 Windows 可见实窗定向检查。日志 build/rack-stagebox-ext-build.log、build/rack-stagebox-ext-windows.log。先前 Windows max 宏冲突和测试缺少 MIDI 输出夹具均已修正。保留既有 C4273 声明警告。使用系统字体 Microsoft YaHei UI 和 org.genshin.furina-nocturne，7181 次断言，本批显示 19 次。三级嵌套、两种打开方式、实际父图边、外接后内接及单侧断开、分组与 32 入 16 出、负载和离线块耗时通过。截图在 build/rack-images/stage-box-*.png。
+- PASS build/rack-stagebox-compatibility.log。7 个替换路径与上版覆盖包基线相符，四个语言包各 318 个接线盘必需键完整，原有 1208 个 UI 导出均保留，41 个已安装调用方导入符号均可解析。未覆盖安装目录，未中断用户程序和音频。实际 JACK、硬件、听音与人工安装验收已跳过（用户指令），未验证现场 DSP 数值和设备信号。生命周期检查 SKIPPED (Prohibited by user policy)。
+- main 基线 eb8c43c0。当前实现和检查已完成，待提交推送并核对远端，随后生成和复核 7 文件增量覆盖包及旁附校验记录。原有未跟踪文件保留。

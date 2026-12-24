@@ -33,8 +33,6 @@ void RackWindow::Impl::positionRear(Strip &strip)
             strip.panels.push_back({{center - w / 2, rect.top(), w, y - rect.top() + 23},
                                     caption,
                                     output,
-                                    false,
-                                    false,
                                     config.midi,
                                     !muted});
             for (int channel = 0; channel < config.channels; ++channel)
@@ -49,6 +47,7 @@ void RackWindow::Impl::positionRear(Strip &strip)
         return;
     }
 
+    const bool interfaceBox = strip.io() || strip.stageBox();
     int nextLeft = r.left() + 8;
     for (bool output : {false, true})
     {
@@ -60,38 +59,15 @@ void RackWindow::Impl::positionRear(Strip &strip)
         // PortRow has already assigned the capacity. Pack short banks from
         // the same left edge, keeping their spare width clear of the jacks.
         auto area = bank.area;
-        const int preferred =
-            strip.io() ? (count <= 2 && area.width() >= 226 ? 226 : 70 + count * 34) : 12 + count * 44;
+        const int preferred = std::max(interfaceBox ? 68 : 0, 12 + count * 44);
         area.moveLeft(nextLeft);
         area.setWidth(std::min(area.width(), preferred));
         nextLeft = area.right() + 17;
-        if (strip.io())
-        {
-            const auto rect = area.adjusted(3, 1, -3, -5);
-            const bool stacked = count > 2 || rect.width() < 220;
-            strip.panels.push_back({rect, {}, output, true, stacked});
-            const int pitch = stacked ? std::min(34, (rect.width() - 64) / count)
-                                      : std::min(44, (rect.width() / 2 - 14) / count);
-            for (int slot = 0; slot < count; ++slot)
-            {
-                const int offset = slot + first;
-                const int dx = (2 * slot - count + 1) * pitch / 2;
-                const int x = stacked ? rect.center().x() + 28 + dx : rect.center().x() + dx;
-                const int side = (output ? 1 : -1) * rect.width() / 4;
-                const QPoint outside = stacked
-                                           ? QPoint(x, rect.top() + std::min(36, rect.height() / 3 + 2))
-                                           : QPoint(x + side, rect.top() + std::min(60, rect.height() - 23));
-                const QPoint inside = stacked ? QPoint(x, rect.bottom() - 19) : QPoint(x - side, outside.y());
-                registerJack(*bank.ports[offset], offset, outside, pitch, false);
-                registerJack(*bank.paired[offset], offset, inside, stacked ? -pitch : pitch, false);
-            }
-            continue;
-        }
 
         // Group adjacent ports by signal kind, preserving the published port order.
         const int pitch = std::min(44, (area.width() - 10) / count);
         const int y = std::min(r.bottom() - 35, r.top() + (strip.plugin() && !segment ? 134 : 103));
-        const int origin = area.left() + 6;
+        const int origin = interfaceBox ? area.left() + (area.width() - count * pitch) / 2 : area.left() + 6;
         for (int slot = 0; slot < count;)
         {
             const int index = first + slot;
@@ -100,18 +76,20 @@ void RackWindow::Impl::positionRear(Strip &strip)
             while (slot + length < count && bank.ports[index + length]->kind == bank.ports[index]->kind)
                 ++length;
             const auto direction = output ? QStringLiteral("OUT") : QStringLiteral("IN");
+            const auto title = interfaceBox ? (output ? QStringLiteral("EXT-OUT") : QStringLiteral("EXT-IN"))
+                                            : (midi ? QStringLiteral("MIDI") : direction);
             const int w = length * pitch;
             const int padding = length == count ? 5 : -1;
-            strip.panels.push_back({{origin + slot * pitch - padding, y - 56, w + 2 * padding, 82},
-                                    midi ? QStringLiteral("MIDI") : direction,
-                                    output,
-                                    false,
-                                    false,
-                                    midi});
+            const QRect panelRect = interfaceBox && length == count
+                                        ? QRect(area.left() + 1, y - 56, area.width() - 2, 82)
+                                        : QRect(origin + slot * pitch - padding, y - 56, w + 2 * padding, 82);
+            strip.panels.push_back({panelRect, title, output, midi});
             for (int j = 0; j < length; ++j)
             {
                 const int x = origin + (slot + j) * pitch + pitch / 2;
-                registerJack(*bank.ports[index + j], index + j, {x, y}, pitch, false);
+                const auto &registered = strip.io() ? *bank.paired[index + j] : *bank.ports[index + j];
+                const int displayIndex = registered.groupIndex >= 0 ? registered.groupIndex : index + j;
+                registerJack(registered, displayIndex, {x, y}, pitch, false);
             }
             slot += length;
         }
@@ -227,9 +205,28 @@ void RackWindow::Impl::paintRear(QPainter &p, const Strip &strip)
 {
     const auto r = strip.rect;
     const auto &device = *strip.device;
-    auto name = strip.io() ? rackText("rack.io", "Rack I/O") : device.name;
+    auto name = strip.io() ? rackText("rack.io", "Rack I/O")
+                : strip.stageBox()
+                    ? (device.name.isEmpty()
+                           ? rackText("rack.stageBox", "Stage box")
+                           : device.name + QStringLiteral("  ·  ") + rackText("rack.stageBox", "Stage box"))
+                    : device.name;
+    if (strip.io() || strip.stageBox())
+    {
+        const Bank *activeBank = strip.input.range.count    ? &strip.input
+                                 : strip.output.range.count ? &strip.output
+                                                            : nullptr;
+        if (activeBank && activeBank->range.first < int(activeBank->ports.size()))
+        {
+            const bool isOutput = activeBank == &strip.output;
+            const bool isMidi = activeBank->ports[activeBank->range.first]->kind == Core::PortKind::midi;
+            name += QStringLiteral("  ·  ") +
+                    (isMidi ? QStringLiteral("MIDI ") : rackText("rack.audio", "Audio") + QLatin1Char(' ')) +
+                    directionLabel(isOutput);
+        }
+    }
     const bool plugin = strip.plugin() && !strip.segment;
-    const int titleX = r.x() + (strip.io() || strip.segment ? 16 : 44);
+    const int titleX = r.x() + (strip.io() || strip.stageBox() || strip.segment ? 16 : 44);
     const int titleWidth = device.online ? paintSupply(p, strip) - titleX : r.width() / 2 - 48;
     name = panelName(strip, name, titleWidth);
     label(p, QRect(titleX, r.top() + (plugin ? 6 : 0), titleWidth, 40), name,
@@ -292,35 +289,6 @@ void RackWindow::Impl::paintSocket(QPainter &p, QPoint center, QColor color)
         C::drawMarker(p, center, radius, style.blank, color, style.plugMetalWidth);
 }
 
-void RackWindow::Impl::paintGraphRails(QPainter &p)
-{
-    for (const auto &rail : graphRails)
-    {
-        if (!rail.rect.intersects(viewport()))
-            continue;
-        const QRect title(rail.rect.left(), top(), rail.rect.width(), Style::heading);
-        box(p, title, style.header, style.edge);
-        label(p, title, rail.left ? "→ IN" : "OUT →", style.boundary, Face::readout, Qt::AlignCenter, true);
-        box(p, rail.rect, style.rear, style.edge);
-        for (int row = 0; row < int(rail.ports.size()); ++row)
-        {
-            const auto &key = rail.ports[row];
-            const auto found = jacks.find(key);
-            if (found == jacks.end())
-                continue;
-            const auto *wire = session->connection(key);
-            const auto *local = session->socket(key);
-            const auto color = wire && !wire->alive ? style.muted
-                               : local && local->kind == Core::PortKind::midi ? style.cableMidi
-                               : rail.left ? style.in : style.out;
-            const auto center = rail.center(row);
-            const QRect caption(rail.rect.left(), center.y() - 34, rail.rect.width(), 18);
-            label(p, caption, QString::number(found->second.index + 1), color, Face::readout, Qt::AlignCenter);
-            paintSocket(p, center, color);
-        }
-    }
-}
-
 void RackWindow::Impl::paintRearSockets(QPainter &p, const Strip &strip)
 {
     const auto &device = *strip.device;
@@ -338,42 +306,8 @@ void RackWindow::Impl::paintRearSockets(QPainter &p, const Strip &strip)
             const C::PaintAppearance surround(p, C::Appearance::digital);
             box(p, area, style.rear, style.edge);
         }
-        if (!panel.paired)
-        {
-            label(p, QRect(area.left() + 1, area.top(), area.width() - 2, 20), panel.title, color,
-                  Face::readout, Qt::AlignCenter, true);
-            continue;
-        }
-        const QString external = panel.output ? "EXT-OUT" : "EXT-IN";
-        const QString internal = panel.output ? "RETURN" : "SEND";
-        QPoint a, b;
-        if (panel.stacked)
-        {
-            const int x = area.x() + 2;
-            const int y = area.top() + std::min(36, area.height() / 3 + 2);
-            label(p, QRect(x, y - 10, 58, 20), external, color, Face::readout, Qt::AlignCenter, true);
-            label(p, QRect(x, area.bottom() - 29, 58, 20), internal, color, Face::readout, Qt::AlignCenter,
-                  true);
-            a = {x + 29, y + 10};
-            b = {x + 29, area.bottom() - 29};
-            if (panel.output)
-                std::swap(a, b);
-        }
-        else
-        {
-            const int cx = area.center().x(), y = area.y() + 13;
-            for (bool left : {true, false})
-                label(p, QRect(cx + (left ? -1 : 1) * area.width() / 4 - 40, y - 10, 80, 20),
-                      left != panel.output ? external : internal, color, Face::label, Qt::AlignCenter, true);
-            a = {cx - 21, y};
-            b = {cx + 21, y};
-        }
-        const QPointF direction = (QPointF(b) - a) / std::max(1.0, QLineF(a, b).length());
-        const QPointF cross(-direction.y(), direction.x());
-        p.setPen(QPen(style.accent, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.drawLine(a, b);
-        p.drawPolyline(QPolygonF{QPointF(b) - direction * 5 + cross * 4, QPointF(b),
-                                 QPointF(b) - direction * 5 - cross * 4});
+        label(p, QRect(area.left() + 1, area.top(), area.width() - 2, 20), panel.title, color, Face::readout,
+              Qt::AlignCenter, true);
     }
     for (const auto &port : device.sockets)
     {
@@ -395,6 +329,37 @@ void RackWindow::Impl::paintRearSockets(QPainter &p, const Strip &strip)
                   Face::readout, Qt::AlignCenter);
         }
         paintSocket(p, center, color);
+        if (strip.io())
+        {
+            if (const auto *exterior = session->boundaryPeer(port.key))
+            {
+                if (const auto *extWire = session->connection(*exterior))
+                {
+                    const auto extColor = !extWire->alive ? style.muted
+                                          : midi          ? style.cableMidi
+                                                          : style.accent;
+                    const QPointF indicator(center.x() + style.socketRadius + 2.0,
+                                            center.y() - style.socketRadius - 1.0);
+                    C::drawMarker(p, indicator, 3.0, extColor, style.socketRim);
+                }
+                if (session->conflict(*exterior))
+                {
+                    p.setPen(QPen(style.cableInvalid, 2));
+                    p.setBrush(Qt::NoBrush);
+                    p.drawEllipse(QPointF(center), style.socketRadius + 4, style.socketRadius + 4);
+                }
+            }
+        }
+        else if (const auto *wire = session->connection(port.key); wire && !session->conflict(port.key))
+        {
+            const auto &peer = wire->source == port.key ? wire->target : wire->source;
+            if (!jacks.contains(peer))
+            {
+                const auto occupiedColor = !wire->alive ? style.muted : midi ? style.cableMidi : style.accent;
+                C::drawMarker(p, center, std::max(2.5, style.socketRadius - 4.5), occupiedColor,
+                              style.socketRim);
+            }
+        }
         if (jack.muted)
             p.fillRect(center.x() - 4, center.y() - 1, 8, 2, style.muted);
         if (session->conflict(port.key))

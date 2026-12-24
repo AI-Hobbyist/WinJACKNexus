@@ -71,6 +71,7 @@ ApplicationSettings::ApplicationSettings()
     const auto appearance = settings.value(QStringLiteral("rackAppearance")).toString();
     rackAppearance_ =
         appearance == QStringLiteral("digital") ? RackAppearance::digital : RackAppearance::hardware;
+    rackOpenInTabs_ = settings.value(QStringLiteral("rackOpenMode")).toString() != QStringLiteral("window");
     const auto mode = settings.value(QStringLiteral("rackFanMode"), int(RackFanMode::signal)).toInt(&ok);
     rackFanMode_ = ok ? normalizedFanMode(mode) : RackFanMode::signal;
     const int speed = settings.value(QStringLiteral("rackFanSpeedPercent"), 50).toInt(&ok);
@@ -109,6 +110,22 @@ void ApplicationSettings::setRackAppearance(RackAppearance appearance)
         .setValue(QStringLiteral("rackAppearance"),
                   mode == RackAppearance::digital ? QStringLiteral("digital") : QStringLiteral("hardware"));
     Q_EMIT rackAppearanceChanged(mode);
+}
+
+bool ApplicationSettings::rackOpenInTabs() const noexcept
+{
+    return rackOpenInTabs_;
+}
+
+void ApplicationSettings::setRackOpenInTabs(bool enabled)
+{
+    if (rackOpenInTabs_ == enabled)
+        return;
+    rackOpenInTabs_ = enabled;
+    QSettings(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("WinJACKNexus"),
+              QStringLiteral("Application"))
+        .setValue(QStringLiteral("rackOpenMode"), enabled ? QStringLiteral("tab") : QStringLiteral("window"));
+    Q_EMIT rackOpenInTabsChanged(enabled);
 }
 
 ApplicationSettings::RackFanMode ApplicationSettings::rackFanMode() const noexcept

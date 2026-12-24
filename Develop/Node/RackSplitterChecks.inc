@@ -2,11 +2,8 @@
     void showRack(const Id &context, int width = 736, int height = 960)
     {
         session->refresh();
-        session->openWindow(context, false);
-        for (auto *widget : QApplication::topLevelWidgets())
-            if (auto *view = dynamic_cast<Rack::RackWindow *>(widget))
-                rack = view;
-        expect(rack, "active rack");
+        rack = session->openWindow(context);
+        expect(rack && rack->target() == context, "window for requested rack");
         auto area = rack->screen()->availableGeometry();
         rack->resize(QSize(width, height).boundedTo(area.size() - QSize(36, 74)));
         rack->move(area.topLeft() + QPoint(12, 8));

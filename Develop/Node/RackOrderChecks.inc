@@ -87,15 +87,15 @@
                    session->wires() == original, "cross-column drag preserves wiring");
         capture(rack, "rack-group-drag");
         rack->resize(1408, 740);
-        rack->locate(context);
+        scroll->setValue(0);
         settle();
         expect(handle(split)->x() > style.normalWidth && handle(split)->y() < handle(sum)->y(),
                "I/O stays separate after resizing");
         rack->setRear(true);
         settle(420);
         capture(rack, "rack-group-wiring");
-        rack->resize(1408, 440);
-        rack->locate(voice->sceneContext().id);
+        showRack(voice->sceneContext().id, 1408, 440);
+        rack->setRear(true);
         settle();
         const auto a = rack->socketCenter(endpoint(voice, boundary(voice, "audio_in", 0)));
         const auto b = rack->socketCenter(endpoint(voice, boundary(voice, "audio_in", 19)));
@@ -127,9 +127,9 @@
             return button;
         };
         auto *front = tool("front"), *rear = tool("rear"), *add = tool("addDevice");
-        expect(tool("newWindow")->x() < add->x() && tool("graph")->x() > rear->x() && front->isChecked() &&
-                   !rear->isChecked(),
-               "five ordered toolbar icons");
+        expect(!rack->findChild<QToolButton *>("rack.newWindow") && add->x() < front->x() &&
+                   tool("graph")->x() > rear->x() && front->isChecked() && !rear->isChecked(),
+               "four ordered toolbar icons without a duplicate-window action");
         const auto count = host.loadedModuleNodes_.size();
         QTimer::singleShot(120, rack, [&] {
             auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());

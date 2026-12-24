@@ -226,20 +226,23 @@ struct RackViewChecks
     QImage capture(QWidget *widget, const QString &name)
     {
         settle(70);
-        const auto handle = widget->winId();
-        expect(widget->isVisible() && widget->windowHandle() && widget->windowHandle()->isExposed() &&
+        auto *frame = widget->window();
+        const auto handle = frame->winId();
+        expect(widget->isVisible() && frame->windowHandle() && frame->windowHandle()->isExposed() &&
                    IsWindowVisible(reinterpret_cast<HWND>(handle)),
                "visible Windows HWND exposed");
         const auto screen = widget->screen();
-        const auto screenRect = widget->geometry();
+        const QRect screenRect(widget->mapToGlobal(QPoint()), widget->size());
         expect(screen && screen->geometry().contains(screenRect), "whole client area on physical screen");
         // Windows menu windows can use a layered surface with an empty HWND bitmap.
         // Capture just the visible menu rectangle from the composited desktop.
+        const auto offset = widget->mapTo(frame, QPoint());
         const auto image = qobject_cast<QMenu *>(widget)
                                ? screen->grabWindow(0, screenRect.x() - screen->geometry().x(),
                                                     screenRect.y() - screen->geometry().y(),
                                                     screenRect.width(), screenRect.height())
-                               : screen->grabWindow(handle);
+                               : screen->grabWindow(handle, offset.x(), offset.y(), widget->width(),
+                                                    widget->height());
         const auto path = images.absoluteFilePath(name + ".png");
         expect(!image.isNull() && image.save(path), "capture client area through QScreen");
         report(QString("CAPTURE %1 %2x%3 DPR=%4")
@@ -288,18 +291,16 @@ struct RackViewChecks
                    "both internal and EXT audio and MIDI jacks");
         report("PASS initial topology: live node library, three levels, paired EXT and internal jacks");
         const auto &first = session->cabinets().front();
-        session->openWindow(first.context, false);
-        for (auto *widget : QApplication::topLevelWidgets())
-            if (widget->objectName() == "patchbay.rack")
-                rack = dynamic_cast<Rack::RackWindow *>(widget);
+        rack = session->openWindow(first.context);
         expect(rack != nullptr, "host opens rack");
         const auto area = rack->screen()->availableGeometry();
         const auto size = QSize(2068, 1044).boundedTo(area.size() - QSize(32, 76));
-        rack->resize(size);
-        rack->move(area.topLeft() + QPoint(8, 8));
-        rack->raise();
-        rack->activateWindow();
-        expect(QTest::qWaitForWindowExposed(rack), "rack exposed");
+        auto *frame = rack->window();
+        frame->resize(size);
+        frame->move(area.topLeft() + QPoint(8, 8));
+        frame->raise();
+        frame->activateWindow();
+        expect(QTest::qWaitForWindowExposed(frame), "rack exposed");
         QObject::connect(&sampleClock, &QTimer::timeout, &sampleClock, [this] { audio(); });
         sampleClock.start(1000 / UI::ApplicationSettings::instance().frameRate());
         settle(210);
@@ -428,13 +429,19 @@ struct RackViewChecks
         expect(!session->canConnect(endpoint(root, port(root, comp, true, 3)),
                                     endpoint(voice, port(voice, eq, false, 3))),
                "cannot bypass rack boundary");
-        rack->resize(680, 650);
+        rack->window()->resize(680, 650);
         settle();
         const auto remoteJack = endpoint(space, port(space, reverb, true, 7));
         expect(!rack->socketCenter(remoteJack).has_value(), "clipped sockets are not clickable");
-        expect(rack->reveal(remoteJack) && rack->target() == space->sceneContext().id,
-               "scroll to real remote jack");
-        capture(rack, "06-narrow");
+        auto *remote = session->openWindow(space->sceneContext().id);
+        expect(remote && remote != rack && QTest::qWaitForWindowExposed(remote->window()),
+               "distinct nested rack");
+        remote->window()->resize(680, 650);
+        settle();
+        expect(remote->reveal(remoteJack) && remote->target() == space->sceneContext().id &&
+                   rack->target() == rootID && !rack->socketCenter(remoteJack),
+               "reveal in the nested window without moving the parent");
+        capture(remote, "06-narrow");
         expect(host.loadedModuleNodes_.size() == count && session->wires().size() == 22,
                "scroll and flip preserve graph topology and instances");
         expect(rootID == root->sceneContext().id, "stable owner");
@@ -506,6 +513,7 @@ struct RackViewChecks
 #include "RackMidiChecks.inc"
 #include "RackWireFocusChecks.inc"
 #include "RackScaleChecks.inc"
+#include "RackStageBoxChecks.inc"
 #include "RackThemeChecks.inc"
 #include "RackFanChecks.inc"
 #include "RackCsvChecks.inc"
@@ -561,7 +569,12 @@ int main(int argc, char **argv)
     settle();
     {
         RackViewChecks run(host, captures);
-        if (app.arguments().contains("--appearance"))
+        const bool stageBox = app.arguments().contains("--stage-box");
+        if (!stageBox)
+            UI::ApplicationSettings::instance().setRackOpenInTabs(false);
+        if (stageBox || app.arguments().contains("--external-connections"))
+            run.stageBox(app.arguments().size() > 4 ? app.arguments().at(4) : QString{}, !stageBox);
+        else if (app.arguments().contains("--appearance"))
             run.appearance();
         else if (app.arguments().contains("--navigation"))
             run.navigation();
@@ -611,8 +624,6 @@ int main(int argc, char **argv)
             run.midiPanels();
         else if (app.arguments().contains("--focus-wire"))
             run.wireFocus();
-        else if (app.arguments().contains("--graph-rails"))
-            run.graphRails();
         else if (app.arguments().contains("--numbered"))
             run.numberedPorts();
         else if (app.arguments().contains("--hardware"))

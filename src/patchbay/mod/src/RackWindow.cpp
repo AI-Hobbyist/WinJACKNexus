@@ -20,6 +20,7 @@
 #include <QGraphicsOpacityEffect>
 #include <QFileInfo>
 
+#include <QActionGroup>
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QElapsedTimer>
@@ -82,20 +83,6 @@ struct Column
     int occupied{};
 };
 
-struct GraphRail
-{
-    int column{};
-    int offset{};
-    bool left{};
-    QRect rect;
-    std::vector<Endpoint> ports;
-    int rowHeight{};
-    QPoint center(int row) const
-    {
-        return {rect.center().x(), rect.top() + row * rowHeight + 35};
-    }
-};
-
 struct Bank
 {
     std::vector<const Socket *> ports;
@@ -115,8 +102,6 @@ struct JackPanel
     QRect area;
     QString title;
     bool output{};
-    bool paired{};
-    bool stacked{};
     bool midi{};
     bool enabled = true;
 };
@@ -136,6 +121,10 @@ struct Strip
     bool io() const
     {
         return key.device == "@io";
+    }
+    bool stageBox() const
+    {
+        return device && !device->childContext.empty();
     }
     bool plugin() const
     {
@@ -166,7 +155,6 @@ struct Jack
     int captionWidth{};
     bool hasCaption = true;
     int column{};
-    bool graph{};
     QRect captionRect() const
     {
         return {center.x() - captionWidth / 2, center.y() - 34, captionWidth, 18};
@@ -304,9 +292,6 @@ struct RackWindow::Impl
     Style style;
     std::vector<Cabinet> cabinets;
     std::vector<Column> columns;
-    std::vector<int> groupStarts;
-    std::vector<int> groupOffsets;
-    std::vector<GraphRail> graphRails;
     std::vector<Strip> strips;
     std::map<Key, std::vector<PortRow>> rows;
     std::map<ControlKey, QWidget *> controls;
@@ -383,10 +368,9 @@ struct RackWindow::Impl
     double panDistance{};
     bool geometryChanged = true;
     C::ScrollBarField *horizontal{};
-    C::IconActionButton *listButton{}, *windowButton{}, *addButton{}, *frontButton{}, *rearButton{},
-        *graphButton{};
+    C::IconActionButton *listButton{}, *addButton{}, *frontButton{}, *rearButton{}, *graphButton{};
     Id current;
-    int currentIndex{};
+    int currentIndex = -1;
     uint64_t revision = std::numeric_limits<uint64_t>::max();
     uint64_t generation{};
     bool rear{};
@@ -425,7 +409,7 @@ struct RackWindow::Impl
     }
     const Cabinet *active() const
     {
-        return currentIndex < int(cabinets.size()) ? &cabinets[currentIndex] : nullptr;
+        return currentIndex >= 0 && currentIndex < int(cabinets.size()) ? &cabinets[currentIndex] : nullptr;
     }
     void notify(const QString &text)
     {
@@ -455,7 +439,7 @@ struct RackWindow::Impl
     void updateSupply(const Strip &strip);
     static QString supplyCaption(int milliamps);
     int paintSupply(QPainter &p, const Strip &strip);
-    void menu(const Key &key, const QPoint &point);
+    void menu(Key key, const QPoint &point);
     void chooser();
     void applyStyle();
     void paint(QPainter &p);
@@ -464,8 +448,8 @@ struct RackWindow::Impl
     void paintChassis(QPainter &p, const Strip &strip);
     void paintRearSockets(QPainter &p, const Strip &strip);
     void paintSocket(QPainter &p, QPoint center, QColor color);
-    void paintGraphRails(QPainter &p);
     void paintFront(QPainter &p, const Strip &strip);
+    void paintSystemLoad(QPainter &p, const Strip &strip);
     void paintMeters(QPainter &p, const Strip &strip, const Bank &bank, bool output);
     void paintRear(QPainter &p, const Strip &strip);
     void positionRear(Strip &strip);
@@ -478,7 +462,6 @@ struct RackWindow::Impl
     void submit(const Wire &wire, bool connect);
     void history(bool redo);
     bool emptySpace(QPoint pos) const;
-    std::optional<Endpoint> freeRailPort(QPoint pos) const;
     void addGraphTargets(QMenu &menu, const Endpoint &key);
     std::optional<Endpoint> atSocket(QPoint pos, bool includeCaption = false) const;
     std::optional<WireId> atWire(QPoint pos) const;
@@ -528,6 +511,17 @@ struct RackWindow::Impl
             }
     }
 
+    Endpoint resolveJack(const Endpoint &endpoint) const
+    {
+        if (jacks.contains(endpoint))
+            return endpoint;
+        if (session)
+            if (const auto *peer = session->boundaryPeer(endpoint))
+                if (const auto found = jacks.find(*peer);
+                    found != jacks.end() && found->second.owner.device == "@io")
+                    return *peer;
+        return endpoint;
+    }
     void label(QPainter &p, QRectF region, const QString &value, QColor color, Face face = Face::label,
                Qt::Alignment align = Qt::AlignLeft | Qt::AlignVCenter, bool bold = false) const
     {
@@ -575,33 +569,30 @@ struct RackWindow::Impl
 #include "RackFrontPanel.inc"
 #include "RackParameters.inc"
 
-RackWindow::RackWindow(Session *session, QWidget *owner)
+RackWindow::RackWindow(Session *session, const Id &context, QWidget *owner)
     : UI::AnimatedWidget(owner), d(std::make_unique<Impl>(this, session))
 {
-    setWindowFlag(Qt::Window);
-    setAttribute(Qt::WA_DeleteOnClose);
+    if (!owner)
+    {
+        setWindowFlag(Qt::Window);
+        setAttribute(Qt::WA_DeleteOnClose);
+    }
     setObjectName("patchbay.rack");
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     setMinimumSize(480, 440);
+    d->current = context;
     d->setup();
-    const auto available = screen()->availableGeometry().size();
-    resize(QSize(2068, 1044).boundedTo(available - QSize(64, 84)).expandedTo(minimumSize()));
+    if (!owner)
+    {
+        const auto available = screen()->availableGeometry().size();
+        resize(QSize(2068, 1044).boundedTo(available - QSize(64, 84)).expandedTo(minimumSize()));
+    }
     d->synchronize();
     startAnimation();
 }
 
 RackWindow::~RackWindow() = default;
-
-void RackWindow::locate(const Id &context)
-{
-    d->synchronize();
-    d->select(context);
-    if (d->currentIndex < int(d->groupStarts.size()))
-        d->horizontal->setValue(d->groupOffsets[d->currentIndex]);
-    d->reflow();
-    setFocus(Qt::OtherFocusReason);
-}
 
 const Id &RackWindow::target() const
 {
@@ -648,7 +639,8 @@ bool RackWindow::rear() const
 
 std::optional<QPoint> RackWindow::socketCenter(const Endpoint &endpoint) const
 {
-    const auto found = d->jacks.find(endpoint);
+    const auto key = d->resolveJack(endpoint);
+    const auto found = d->jacks.find(key);
     if (found == d->jacks.end() || !found->second.visible)
         return std::nullopt;
     return found->second.center;

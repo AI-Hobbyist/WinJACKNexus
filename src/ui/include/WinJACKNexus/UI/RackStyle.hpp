@@ -41,6 +41,10 @@ struct WINJACK_UI_API RackStyle
     PowerButton *powerButton(QWidget *parent) const;
     IconActionButton *rockerButton(QWidget *parent) const;
     void drawDcPlug(QPainter &painter, QPointF center) const;
+    void drawSegmentNumber(QPainter &p, const QRectF &bounds, const QString &number,
+                           const QColor &color) const;
+    void drawLoadDisplay(QPainter &p, const QRectF &bounds, const QString &label,
+                         std::span<const float> history, const QColor &color, bool physical) const;
     QFont font(Face face, bool bold = false) const;
     static constexpr int pitch = 20;
     static constexpr int gutter = 4;

@@ -46,6 +46,8 @@ public:
     static constexpr double maxFanWindowSeconds = 30.0;
     RackAppearance rackAppearance() const noexcept;
     void setRackAppearance(RackAppearance appearance);
+    bool rackOpenInTabs() const noexcept;
+    void setRackOpenInTabs(bool enabled);
     RackFanMode rackFanMode() const noexcept;
     void setRackFanMode(RackFanMode mode);
     int rackFanSpeedPercent() const noexcept;
@@ -68,6 +70,7 @@ public:
 
 Q_SIGNALS:
     void rackAppearanceChanged(RackAppearance appearance);
+    void rackOpenInTabsChanged(bool enabled);
   void rackFanModeChanged(RackFanMode mode);
   void rackFanSpeedPercentChanged(int percent);
   void rackFanWindowSecondsChanged(double seconds);
@@ -91,6 +94,7 @@ private:
     double peakHoldSeconds_ = 1.0;
     quint32 processPriorityClass_ = 0x8000; // ABOVE_NORMAL_PRIORITY_CLASS
     RackAppearance rackAppearance_ = RackAppearance::hardware;
+    bool rackOpenInTabs_ = true;
 };
 
 // Keep continuously refreshed views in step with the application FPS setting.

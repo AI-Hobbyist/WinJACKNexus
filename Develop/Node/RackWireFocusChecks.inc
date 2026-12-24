@@ -32,7 +32,7 @@
         wire(room, boundary(room, "midi_in", 0), port(room, splitMidi, false, 0));
         const auto source = endpoint(root, boundary(voice, "audio_out", 0));
         const auto dest = endpoint(root, boundary(space, "audio_in", 0));
-        showRack(voice->sceneContext().id, 1400, 814);
+        showRack(root->sceneContext().id, 1400, 814);
         rack->setRear(true);
         settle(100);
         auto connectDrag = [&](const Endpoint &from, const Endpoint &to) {
@@ -94,7 +94,8 @@
         wire(root, source.port, dest.port);
         settle(100);
         expect(session->wires().size() == all.size(), "restore from the shared parent graph");
-        rack->locate(space->sceneContext().id);
+        showRack(space->sceneContext().id, 1400, 814);
+        rack->setRear(true);
         settle(180);
         const auto send = endpoint(space, boundary(space, "midi_in", 0));
         const auto receive = endpoint(space, boundary(room, "midi_in", 0));

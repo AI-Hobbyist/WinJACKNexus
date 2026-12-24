@@ -221,11 +221,7 @@
         settle(700);
         measure("dense", rack);
         capture(rack, "87-performance-rear");
-        session->openWindow(context, true);
-        Rack::RackWindow *other = nullptr;
-        for (auto *widget : QApplication::topLevelWidgets())
-            if (auto *candidate = dynamic_cast<Rack::RackWindow *>(widget); candidate && candidate != rack)
-                other = candidate;
+        auto *other = session->openWindow(voice->sceneContext().id);
         expect(other && QTest::qWaitForWindowExposed(other), "second rack is visible");
         other->resize(QSize(700, rack->height()));
         other->move(screen.topRight() - QPoint(other->width() + 20, -14));

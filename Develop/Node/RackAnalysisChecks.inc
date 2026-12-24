@@ -65,7 +65,7 @@
                            nearValue(chart->dominantFrequency(1), 1500),
                        "FFT bins correspond to the correct input channels");
         };
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < 2; ++i)
             verify(plot(i), i > 0);
         const auto checkLcd = [&](const QImage &image, int index) {
             auto *view = plot(index);
@@ -77,9 +77,18 @@
                    "analysis frame and screen match the color LCD tokens");
         };
         const auto frequency = capture(rack, "43-analysis-time-frequency");
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < 2; ++i)
             checkLcd(frequency, i);
-        rack->locate(space->sceneContext().id);
+        showRack(voice->sceneContext().id, 1384, 924);
+        auto *spectrumRack = rack;
+        settle(350);
+        const auto spectrum = capture(rack, "43-analysis-spectrum");
+        for (int i = 2; i < 4; ++i)
+        {
+            verify(plot(i), true);
+            checkLcd(spectrum, i);
+        }
+        showRack(space->sceneContext().id, 1384, 924);
         settle(350);
         verify(plot(4), false);
         const auto *loudness = session->device(space->sceneContext().id, clients.back());
@@ -104,25 +113,15 @@
         checkLcd(energy, 5);
         const auto count = host.loadedModuleNodes_.size();
         const auto before = session->wires();
-        session->openWindow(voice->sceneContext().id, true);
-        Rack::RackWindow *second{};
-        for (auto *candidate : QApplication::topLevelWidgets())
-            if (auto *view = dynamic_cast<Rack::RackWindow *>(candidate); view && view != rack)
-                second = view;
-        expect(second && QTest::qWaitForWindowExposed(second), "second visible view");
-        second->resize(710, 912);
-        second->move(18, 12);
-        second->locate(voice->sceneContext().id);
-        rack->resize(1376, 912);
-        rack->locate(voice->sceneContext().id);
+        expect(session->openWindow(voice->sceneContext().id) == spectrumRack && spectrumRack != rack,
+               "return to the existing spectrum window");
         settle(220);
         UI::AudioAnalysisWidget *other{};
-        for (auto *widget : second->findChildren<QWidget *>("rack.analysis"))
+        for (auto *widget : spectrumRack->findChildren<QWidget *>("rack.analysis"))
             if (widget->isVisible() && widget->property("rack.client").toString().toStdString() == clients[2])
                 other = dynamic_cast<UI::AudioAnalysisWidget *>(widget);
-        expect(other && other != plot(2) && other->rmsLevels() == plot(2)->rmsLevels() &&
-                   other->dominantFrequency(0) == 750,
-               "two views share one signal history");
+        expect(other && other != level && other->dominantFrequency(0) == 750,
+               "per-rack windows retain their live signal history");
         expect(count == 6 && count == host.loadedModuleNodes_.size() && session->wires() == before,
                "secondary view creates no new nodes and changes no connections");
         sampleClock.stop();
@@ -130,7 +129,6 @@
         // existing plot and switching the editor layout must not resize the LCD.
         rack->raise();
         rack->activateWindow();
-        rack->locate(space->sceneContext().id);
         settle(180);
         const auto display = [&](const QString &name) {
             auto *lcd = plot(5);

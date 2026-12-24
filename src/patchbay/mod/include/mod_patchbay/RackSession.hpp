@@ -3,10 +3,13 @@
 
 #include <mod_patchbay/PatchbayCanvas.hpp>
 #include <mod_patchbay/RackFan.hpp>
+#include <mod_patchbay/SubgraphTiming.hpp>
 #include <WinJACKNexus/UI/Controls.hpp>
 #include <QElapsedTimer>
 #include <QPointer>
+#include <array>
 #include <compare>
+#include <deque>
 #include <map>
 #include <memory>
 #include <set>
@@ -17,6 +20,7 @@ namespace WinJACKNexus::Patchbay::Rack
 {
 using Id = std::string;
 using Canvases = std::map<Id, QPointer<PatchbayCanvas>>;
+class RackWindow;
 
 // A junction can have the same port ID on both sides. Its containing graph
 // determines which side is occupied and where a connection must be committed.
@@ -45,6 +49,7 @@ struct Socket
     Id meterPort;
     QString shortLabel;
     QString portName;
+    int groupIndex = -1; // Zero-based within the interface direction and signal kind.
     bool operator==(const Socket &) const = default;
 };
 
@@ -61,6 +66,8 @@ struct Device
     std::vector<Socket> sockets;
     DeviceLayout layout;
     QString deckId;
+    // A child box exposes only the external sockets in its parent's graph.
+    Id childContext;
     bool operator==(const Device &) const = default;
 };
 
@@ -97,6 +104,13 @@ struct Clock
     int frames{};
 };
 
+struct LoadSample
+{
+    qint64 timeMs{};
+    // System CPU, physical memory and JACK DSP, in percent. Negative means unavailable.
+    std::array<float, 3> percent{-1, -1, -1};
+};
+
 class MOD_PATCHBAY_API Session final : public QObject
 {
   public:
@@ -122,7 +136,10 @@ class MOD_PATCHBAY_API Session final : public QObject
     double fanAngle(const Id &context, const Device &device, bool powered = true);
     int estimatedCurrent(const Id &context, const Device &device, const QString &worker);
     std::function<Clock()> clock;
-    std::function<void(const Id &, bool)> openWindow;
+    std::function<float()> readDspLoad;
+    std::function<ProcessingTime(const Id &)> processingTime;
+    const std::deque<LoadSample> &loadHistory();
+    std::function<RackWindow *(const Id &)> openWindow;
 
     // Called on the GUI thread. The revision is shared by all rack windows.
     void refresh();
@@ -143,6 +160,7 @@ class MOD_PATCHBAY_API Session final : public QObject
         return wires_;
     }
     const Socket *socket(const Endpoint &key) const;
+    const Endpoint *boundaryPeer(const Endpoint &key) const;
     const Device *device(const Id &context, const Id &client) const;
     const Wire *connection(const Endpoint &key) const;
     bool conflict(const Endpoint &key) const
@@ -150,6 +168,8 @@ class MOD_PATCHBAY_API Session final : public QObject
         return conflicts_.contains(key);
     }
     QString describe(const Endpoint &key) const;
+    Id rackContext(const Endpoint &key) const;
+    std::vector<Endpoint> connectionTargets(const Endpoint &key) const;
     void setLayout(const Id &context, const Id &client, const DeviceLayout &layout);
     bool setMuted(const Id &context, const Id &client, bool muted);
     void moveDevice(const Id &context, const Id &client, int index);
@@ -162,13 +182,16 @@ class MOD_PATCHBAY_API Session final : public QObject
     PatchbayCanvas *canvas(const Id &context) const;
 
   private:
-    void visit(PatchbayCanvas *owner, const QString &path, int depth, const std::vector<Module> &nodes);
+    void visit(PatchbayCanvas *owner, const QString &path, int depth, const std::vector<Module> &nodes,
+               size_t parentIndex = 0);
     void collectWires(PatchbayCanvas *graph);
     QPointer<PatchbayCanvas> main_;
     std::shared_ptr<Canvases> children_;
     uint64_t generation_{};
     uint64_t revision_{};
     QElapsedTimer time_;
+    std::deque<LoadSample> loadHistory_;
+    uint64_t lastIdle_{}, lastTotal_{};
     std::map<std::pair<Endpoint, bool>, Reading> readings_;
     std::vector<float> groupPeaks_;
     std::map<Endpoint, FanMotion> fans_;
@@ -187,6 +210,7 @@ class MOD_PATCHBAY_API Session final : public QObject
     std::vector<Cabinet> cabinets_;
     std::vector<Wire> wires_;
     std::map<Endpoint, const Socket *> sockets_;
+    std::map<Endpoint, const Endpoint *> boundaryPeers_;
     std::map<Endpoint, QString> descriptions_;
     std::map<Endpoint, size_t> occupied_;
     std::set<Endpoint> conflicts_;

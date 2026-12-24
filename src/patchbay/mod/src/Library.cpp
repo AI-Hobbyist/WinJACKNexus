@@ -688,7 +688,7 @@ struct SubGraphPortSet final
             const bool audio = interfaceNode.kind == WinJACKNexus::Patchbay::Core::PortKind::audio;
             result.ports.push_back(
                 {interfaceNode.portId,
-                 {},
+                 interfaceNode.id.substr(0, interfaceNode.id.rfind('/')),
                  0,
                  static_cast<uint32_t>(audio ? WJN_NODE_PORT_AUDIO : WJN_NODE_PORT_MIDI),
                  audio ? 1u : 0u,
@@ -1697,7 +1697,7 @@ public:
 
         WinJACKNexus::Patchbay::VirtualGraph::Processor virtualProcessor() const
         {
-            return {clientId(), node_, processing_, rackPower_};
+            return {clientId(), node_, processing_, rackPower_, contextId_};
         }
 
         std::vector<WinJACKNexus::Patchbay::VirtualGraph::Port> virtualPorts() const
@@ -2481,6 +2481,13 @@ public:
                                                             int(jackObserver_.bufferSize())}
                                               : Rack::Clock{};
             };
+            rack->readDspLoad = [this] { return jackObserver_.isOpen() ? jackObserver_.cpuLoad() : -1.0f; };
+            rack->processingTime = [subGraphPorts](const std::string &context) {
+                const auto root = subGraphPorts->find(rootSubGraphContext(context));
+                if (root == subGraphPorts->end() || !root->second || !root->second->clockReady.load())
+                    return WinJACKNexus::Patchbay::ProcessingTime{};
+                return root->second->graph.processingTime(context);
+            };
             auto restoredSubGraphs =
                 std::make_shared<std::map<std::string, PatchbaySubGraphProject>>();
             auto refreshNodeLibrary = std::make_shared<std::function<void()>>();
@@ -2599,11 +2606,12 @@ public:
                 breadcrumbs->request();
 			};
             auto *quickRackMenu = new QMenu(window_);
+            auto *rackWindows = new RackWindows(rack);
             quickRackMenu->menuAction()->setVisible(false);
 			auto removeSubGraph =
                 std::make_shared<std::function<bool(PatchbayCanvas *, const std::string &, bool)>>();
             *removeSubGraph = [this, canvas, breadcrumbs, canvasTabs, subGraphCanvases, quickRackMenu,
-                               subGraphPorts](PatchbayCanvas *parentCanvas, const std::string &subGraphId,
+                               subGraphPorts, rackWindows](PatchbayCanvas *parentCanvas, const std::string &subGraphId,
                                               bool deleting) {
                 if (parentCanvas == nullptr)
                     return false;
@@ -2700,6 +2708,7 @@ public:
                         ++iterator;
                         continue;
                     }
+                    rackWindows->close(iterator->first);
                     if (!iterator->second.isNull())
                     {
                         const auto tabIndex = canvasTabs->indexOf(iterator->second.data());
@@ -3073,7 +3082,7 @@ public:
                     return true;
                 });
                 childCanvas->setRackOpenHandler([rack, contextId](const std::string &id) {
-                    rack->openWindow(contextId + "/" + id, false);
+                    rack->openWindow(contextId + "/" + id);
                 });
                 childCanvas->setSubGraphNodeDoubleClickHandler([openSubGraphWeak, childCanvasGuard](
                                                                    const std::string &childId) {
@@ -3227,38 +3236,17 @@ public:
                 window_->activateWindow();
                 target->setFocus(Qt::OtherFocusReason);
             };
-            auto rackWindows = std::make_shared<std::vector<QPointer<Rack::RackWindow>>>();
-            rack->openWindow = [rack, rackWindows, owner = window_](const std::string &context,
-                                                                    bool separate) {
-                std::erase_if(*rackWindows, [](const auto &item) { return item.isNull(); });
-                Rack::RackWindow *window = nullptr;
-                if (!separate)
-                    for (const auto &item : *rackWindows)
-                    {
-                        if (!window || item->isActiveWindow())
-                            window = item.data();
-                        if (item->target() == context)
-                        {
-                            window = item.data();
-                            break;
-                        }
-                    }
-                if (!window)
-                {
-                    // An owned Win32 popup stays above its owner even after raise().
-                    // Use independent top-levels and keep lifetime tied to the editor.
-                    window = new Rack::RackWindow(rack);
-                    QObject::connect(owner.data(), &QObject::destroyed, window, [window] { delete window; });
-                    rackWindows->push_back(window);
-                }
-                window->locate(context);
-                if (window->isMinimized())
-                    window->showNormal();
-                window->show();
-                window->raise();
-                window->activateWindow();
+            rack->openWindow = [rack, rackWindows,
+                                owner = window_](std::string context) -> Rack::RackWindow * {
+                rack->refresh();
+                if (context == "main" && !rack->cabinets().empty())
+                    context = rack->cabinets().front().context;
+                if (!owner || !rack->device(context, "@io"))
+                    return nullptr;
+                const bool inTabs = WinJACKNexus::UI::ApplicationSettings::instance().rackOpenInTabs();
+                return rackWindows->open(context, inTabs);
             };
-            canvas->setRackOpenHandler([rack](const auto &id) { rack->openWindow("main/" + id, false); });
+            canvas->setRackOpenHandler([rack](const auto &id) { rack->openWindow("main/" + id); });
             quickRackMenu->setObjectName("patchbay.quickRack");
             bindPatchText(quickRackMenu, "title", "rack.title", "Rack");
             QObject::connect(quickRackMenu, &QMenu::aboutToShow, rack,
@@ -4204,7 +4192,7 @@ public:
                 rackButton->setFixedHeight(30);
                 QObject::connect(rackButton, &QAbstractButton::clicked, window_, [rack, canvasTabs] {
                     const auto *current = dynamic_cast<PatchbayCanvas *>(canvasTabs->currentWidget());
-                    rack->openWindow(current ? current->sceneContext().id : "main", false);
+                    rack->openWindow(current ? current->sceneContext().id : "main");
                 });
                 toolbar->addWidget(rackButton);
                 auto *zoomControl = new WinJACKNexus::UI::Controls::ZoomControl(toolbar);

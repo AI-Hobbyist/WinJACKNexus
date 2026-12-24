@@ -149,28 +149,33 @@
         settle();
         expect(tabs->currentWidget() == space && space->selectedNodeId() == reverb,
                "device action selects node");
-        session->openWindow(neighbor, true);
+        auto *second = session->openWindow(neighbor);
         settle();
         const auto pair = windows();
-        expect(pair.size() == 2, "explicit new window");
-        auto *second = pair[0] == rack ? pair[1] : pair[0];
+        expect(pair.size() == 2 && second && second != rack, "one window per context");
         second->setRear(true);
-        session->openWindow(target, false);
+        expect(session->openWindow(target) == rack, "reuse the first window by its full path");
         settle();
         expect(windows().size() == 2 && !rack->rear() && rack->target() == target && second->rear() &&
                    second->target() == neighbor,
                "independent positions and reuse by context");
         auto *masterScroll = rack->findChild<QScrollBar *>("rack.horizontal");
         auto *otherScroll = second->findChild<QScrollBar *>("rack.horizontal");
-        expect(masterScroll && otherScroll && masterScroll->value() != otherScroll->value(),
-               "two windows scroll separately");
+        second->resize(640, 640);
+        settle();
+        expect(masterScroll && otherScroll && otherScroll->maximum() > 0, "two independent scroll ranges");
+        const int saved = masterScroll->value();
+        otherScroll->setValue(otherScroll->maximum());
+        expect(masterScroll->value() == saved, "two windows scroll separately");
+        QPointer<Rack::RackWindow> removed(second);
         expect(host.loadedModuleNodes_.size() == instances, "two windows share original processors");
         main->selectNode(idOf(bus));
         expect(main->removeSelectedNodes(), "remove separate nested branch");
         settle();
         session->refresh();
         expect(session->cabinets().size() == 3 && !session->device(neighbor, "@io") &&
-                   second->target() != neighbor && session->device(second->target(), "@io"),
-               "deleted subtree removed from both views and focus moved to an existing cabinet");
+                   (!removed || !removed->isVisible()) && rack->target() == target &&
+                   !session->openWindow(neighbor),
+               "deleting a subtree closes only its own window");
         report("PASS breadcrumbs, window restore, quick menu, same names, rename, two windows, deletion");
     }

@@ -61,6 +61,32 @@ struct PortRow
         return rows;
     }
 
+    // Keep inputs and outputs on separate strips, filling audio then MIDI for
+    // inputs followed by audio then MIDI for outputs.
+    static std::vector<PortRow> separate(int width, int inputs, int outputs, int fixed, int pitch,
+                                         int midiInputs = 0, int midiOutputs = 0)
+    {
+        std::vector<PortRow> rows;
+        const int capacity = std::clamp((width - fixed) / pitch, 1, limit);
+        const auto append = [&](int offset, int count, bool output) {
+            for (int first = 0; first < count; first += capacity)
+            {
+                const PortRange range{offset + first, std::min(capacity, count - first)};
+                if (output)
+                    rows.push_back({{}, range, 0});
+                else
+                    rows.push_back({range, {}, width});
+            }
+        };
+        append(0, inputs, false);
+        append(inputs, midiInputs, false);
+        append(0, outputs, true);
+        append(outputs, midiOutputs, true);
+        if (rows.empty())
+            rows.push_back({{}, {}, width / 2});
+        return rows;
+    }
+
     // One aggregate group on the first panel, and each complete branch
     // exactly once. Keep the branch order when the direction is reversed.
     static std::vector<PortRow> branches(int width, int groupWidth, int channels, int groups, bool sum)

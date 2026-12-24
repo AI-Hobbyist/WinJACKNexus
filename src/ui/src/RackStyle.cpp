@@ -2,10 +2,12 @@
 #include <WinJACKNexus/UI/RackStyle.hpp>
 #include <WinJACKNexus/UI/ThemeCore.hpp>
 #include <WinJACKNexus/UI/ThemeManager.hpp>
+#include <QFontMetricsF>
 #include <QIconEngine>
 #include <QPainter>
 #include <QPainterPath>
 #include <algorithm>
+#include <cmath>
 
 namespace WinJACKNexus::UI::Controls
 {
@@ -444,5 +446,268 @@ QFont RackStyle::font(Face face, bool bold) const
     if (face == Face::readout)
         result.setStyleHint(QFont::Monospace);
     return result;
+}
+
+void RackStyle::drawSegmentNumber(QPainter &p, const QRectF &bounds, const QString &number,
+                                  const QColor &color) const
+{
+    if (number.isEmpty() || bounds.width() <= 0.0 || bounds.height() <= 0.0)
+        return;
+
+    constexpr qreal kDigitW = 0.56;
+    constexpr qreal kDotW = 0.20;
+    constexpr qreal kSpaceW = 0.24;
+    constexpr qreal kGap = 0.14;
+    constexpr unsigned char kDigitMasks[10] = {
+        0x3Fu, 0x06u, 0x5Bu, 0x4Fu, 0x66u, 0x6Du, 0x7Du, 0x07u, 0x7Fu, 0x6Fu,
+    };
+    static const QPolygonF kSegments[7] = {
+        QPolygonF{{0.085, 0.06}, {0.145, 0.00}, {0.415, 0.00}, {0.475, 0.06}, {0.415, 0.12}, {0.145, 0.12}},
+        QPolygonF{{0.50, 0.085}, {0.56, 0.145}, {0.56, 0.415}, {0.50, 0.475}, {0.44, 0.415}, {0.44, 0.145}},
+        QPolygonF{{0.50, 0.525}, {0.56, 0.585}, {0.56, 0.855}, {0.50, 0.915}, {0.44, 0.855}, {0.44, 0.585}},
+        QPolygonF{{0.085, 0.94}, {0.145, 0.88}, {0.415, 0.88}, {0.475, 0.94}, {0.415, 1.00}, {0.145, 1.00}},
+        QPolygonF{{0.06, 0.525}, {0.12, 0.585}, {0.12, 0.855}, {0.06, 0.915}, {0.00, 0.855}, {0.00, 0.585}},
+        QPolygonF{{0.06, 0.085}, {0.12, 0.145}, {0.12, 0.415}, {0.06, 0.475}, {0.00, 0.415}, {0.00, 0.145}},
+        QPolygonF{{0.085, 0.50}, {0.145, 0.44}, {0.415, 0.44}, {0.475, 0.50}, {0.415, 0.56}, {0.145, 0.56}},
+    };
+
+    auto advance = [](QChar ch) -> qreal {
+        if (ch == QLatin1Char('.'))
+            return kDotW;
+        if (ch == QLatin1Char(' '))
+            return kSpaceW;
+        if ((ch >= QLatin1Char('0') && ch <= QLatin1Char('9')) || ch == QLatin1Char('-'))
+            return kDigitW;
+        return 0.0;
+    };
+
+    qreal totalUnits = 0.0;
+    int count = 0;
+    for (QChar ch : number)
+    {
+        const qreal adv = advance(ch);
+        if (adv <= 0.0)
+            continue;
+        if (count++ > 0)
+            totalUnits += kGap;
+        totalUnits += adv;
+    }
+    if (count == 0)
+        return;
+
+    const qreal scale = std::min(bounds.height(), bounds.width() / totalUnits);
+    const qreal startX = bounds.left() + (bounds.width() - totalUnits * scale) * 0.5;
+    const qreal startY = bounds.top() + (bounds.height() - scale) * 0.5;
+    QColor unlit = lcdTrack;
+    unlit.setAlphaF(0.45);
+
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(Qt::NoPen);
+    p.translate(startX, startY);
+    p.scale(scale, scale);
+
+    qreal x = 0.0;
+    bool first = true;
+    for (QChar ch : number)
+    {
+        const qreal adv = advance(ch);
+        if (adv <= 0.0)
+            continue;
+        if (!first)
+            x += kGap;
+        first = false;
+
+        if (ch == QLatin1Char('.'))
+        {
+            p.setBrush(color);
+            p.drawEllipse(QPointF(x + kDotW * 0.5, 0.935), 0.065, 0.065);
+        }
+        else if (ch != QLatin1Char(' '))
+        {
+            const unsigned char mask = (ch == QLatin1Char('-')) ? 0x40u : kDigitMasks[ch.unicode() - '0'];
+            for (int s = 0; s < 7; ++s)
+            {
+                p.setBrush((mask & (1u << s)) != 0u ? color : unlit);
+                p.drawPolygon(kSegments[s].translated(x, 0.0));
+            }
+        }
+        x += adv;
+    }
+    p.restore();
+}
+
+void RackStyle::drawLoadDisplay(QPainter &p, const QRectF &bounds, const QString &label,
+                                std::span<const float> history, const QColor &color, bool physical) const
+{
+    if (bounds.width() <= 0.0 || bounds.height() <= 0.0)
+        return;
+
+    const bool hasCurrent = !history.empty() && std::isfinite(history.back()) && history.back() >= 0.0f;
+    const qreal clampedRatio =
+        hasCurrent ? std::clamp<qreal>(static_cast<qreal>(history.back()) / 100.0, 0.0, 1.0) : 0.0;
+    const QString numText = hasCurrent ? QString::number(qRound(history.back())) : QStringLiteral("-");
+    const qreal corner = static_cast<qreal>(radius);
+
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    if (physical)
+    {
+        drawSurface(p, bounds, lcdFrame, lcdRim, corner);
+        const qreal bezel = std::min({bounds.width() * 0.1, bounds.height() * 0.1, 4.0});
+        const QRectF screen = bounds.adjusted(bezel, bezel, -bezel, -bezel);
+        const qreal innerCorner = std::max<qreal>(0.0, corner - 1.0);
+        drawSurface(p, screen, lcdSurface, lcdFrame, innerCorner);
+
+        const qreal padX = std::min(screen.width() * 0.06, 8.0);
+        const qreal padY = std::min(screen.height() * 0.06, 6.0);
+        const QRectF content = screen.adjusted(padX, padY, -padX, -padY);
+        const qreal headerH = std::min<qreal>(content.height() * 0.22, labelSize + 4.0);
+        const qreal barH = std::min<qreal>(content.height() * 0.16, 12.0);
+        const qreal gapY = std::min<qreal>(content.height() * 0.05, 5.0);
+
+        QFont labelFont = font(Face::label, true);
+        labelFont.setPixelSize(std::clamp(qRound(headerH * 0.78), 1, labelSize));
+        const QRectF labelRect(content.left(), content.top(), content.width(), headerH);
+        drawElidedText(p, labelRect, label, labelFont, lcdLabel, Qt::AlignLeft | Qt::AlignVCenter);
+
+        const qreal midTop = labelRect.bottom() + gapY;
+        const qreal midH = std::max<qreal>(0.0, content.bottom() - barH - gapY - midTop);
+        const QRectF midRect(content.left(), midTop, content.width(), midH);
+
+        QFont pctFont = font(Face::readout, true);
+        pctFont.setPixelSize(std::clamp(qRound(midH * 0.36), 1, readoutSize));
+        const qreal pctW = QFontMetricsF(pctFont, p.device()).horizontalAdvance(QStringLiteral("%")) + 2.0;
+        const qreal pctGap = std::min<qreal>(midRect.width() * 0.03, 4.0);
+        const qreal numW = std::max<qreal>(0.0, midRect.width() - pctW - pctGap);
+        const qreal numH = midRect.height() * 0.84;
+        const QRectF numRect(midRect.left(), midRect.center().y() - numH * 0.5, numW, numH);
+        drawSegmentNumber(p, numRect, numText, color);
+
+        p.setFont(pctFont);
+        p.setPen(color);
+        p.drawText(QRectF(numRect.right() + pctGap, numRect.top(), pctW, numRect.height()),
+                   Qt::AlignLeft | Qt::AlignBottom, QStringLiteral("%"));
+
+        constexpr int kSegments = 25;
+        const QRectF barRect(content.left(), content.bottom() - barH, content.width(), barH);
+        const qreal segGap = std::min<qreal>(barRect.width() * 0.012, 2.0);
+        const qreal segW = std::max<qreal>(0.0, (barRect.width() - segGap * (kSegments - 1)) / kSegments);
+        const int lit = hasCurrent ? std::clamp(qRound(clampedRatio * kSegments), 0, kSegments) : 0;
+        const qreal segR = std::min<qreal>(corner, 1.0);
+        p.setPen(Qt::NoPen);
+        for (int i = 0; i < kSegments; ++i)
+        {
+            p.setBrush(i < lit ? color : lcdTrack);
+            p.drawRoundedRect(
+                QRectF(barRect.left() + i * (segW + segGap), barRect.top(), segW, barRect.height()), segR,
+                segR);
+        }
+        drawDisplayFinish(p, screen, innerCorner);
+    }
+    else
+    {
+        drawSurface(p, bounds, rail, border, corner);
+        const qreal padX = std::min(bounds.width() * 0.065, 10.0);
+        const qreal padY = std::min(bounds.height() * 0.06, 8.0);
+        const QRectF content = bounds.adjusted(padX, padY, -padX, -padY);
+        const qreal headerH = std::min<qreal>(content.height() * 0.18, labelSize + 4.0);
+        const qreal trendH = std::min<qreal>(content.height() * 0.24, 30.0);
+        const qreal gapY = std::min<qreal>(content.height() * 0.04, 5.0);
+
+        QFont labelFont = font(Face::label, true);
+        labelFont.setPixelSize(std::clamp(qRound(headerH * 0.78), 1, labelSize));
+        QFont spanFont = font(Face::readout, false);
+        spanFont.setPixelSize(std::clamp(qRound(headerH * 0.72), 1, readoutSize));
+        const qreal spanW =
+            std::min(content.width() * 0.4,
+                     QFontMetricsF(spanFont, p.device()).horizontalAdvance(QStringLiteral("60 s")) + 4.0);
+        const QRectF labelRect(content.left(), content.top(),
+                               std::max<qreal>(0.0, content.width() - spanW - 4.0), headerH);
+        const QRectF spanRect(content.right() - spanW, content.top(), spanW, headerH);
+        drawElidedText(p, labelRect, label, labelFont, text, Qt::AlignLeft | Qt::AlignVCenter);
+        drawElidedText(p, spanRect, QStringLiteral("60 s"), spanFont, muted,
+                       Qt::AlignRight | Qt::AlignVCenter);
+
+        const qreal arcTop = labelRect.bottom() + gapY;
+        const qreal arcAvailH = std::max<qreal>(0.0, content.bottom() - trendH - gapY - arcTop);
+        const qreal diameter = std::min(content.width() * 0.62, arcAvailH);
+        const qreal strokeW = std::min<qreal>(diameter * 0.11, 5.0);
+        const qreal arcSize = std::max<qreal>(0.0, diameter - strokeW);
+        const QRectF arcRect(content.center().x() - arcSize * 0.5, arcTop + (arcAvailH - arcSize) * 0.5,
+                             arcSize, arcSize);
+
+        if (arcSize > 0.0 && strokeW > 0.0)
+        {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(lcdFrame, strokeW, Qt::SolidLine, Qt::RoundCap));
+            p.drawArc(arcRect, 225 * 16, -270 * 16);
+            if (hasCurrent && clampedRatio > 0.0)
+            {
+                p.setPen(QPen(color, strokeW, Qt::SolidLine, Qt::RoundCap));
+                p.drawArc(arcRect, 225 * 16, -qRound(270.0 * clampedRatio * 16.0));
+            }
+        }
+
+        const QString valueText = hasCurrent ? (numText + QLatin1Char('%')) : numText;
+        QFont valueFont = font(Face::readout, true);
+        const int basePx = std::clamp(qRound(diameter * 0.27), 1, readoutSize);
+        valueFont.setPixelSize(basePx);
+        const qreal innerW = std::max<qreal>(1.0, arcRect.width() - strokeW * 1.2);
+        const qreal textW = QFontMetricsF(valueFont, p.device()).horizontalAdvance(valueText);
+        if (textW > innerW && basePx > 1)
+            valueFont.setPixelSize(std::max(1, static_cast<int>(basePx * innerW / textW)));
+        p.setFont(valueFont);
+        p.setPen(text);
+        p.drawText(arcRect, Qt::AlignCenter, valueText);
+
+        const QRectF trendRect(content.left(), content.bottom() - trendH, content.width(), trendH);
+        p.setPen(QPen(lcdFrame, 1.0));
+        p.drawLine(trendRect.bottomLeft(), trendRect.bottomRight());
+
+        constexpr std::size_t kWindow = 60;
+        const auto samples = history.size() > kWindow ? history.last(kWindow) : history;
+        if (!samples.empty() && trendRect.width() > 1.0 && trendRect.height() > 1.0)
+        {
+            const std::size_t offset = kWindow - samples.size();
+            QPainterPath path;
+            bool inSeg = false;
+            for (std::size_t i = 0; i < samples.size(); ++i)
+            {
+                const float sample = samples[i];
+                if (!std::isfinite(sample) || sample < 0.0f)
+                {
+                    inSeg = false;
+                    continue;
+                }
+                const qreal ratio = std::clamp<qreal>(static_cast<qreal>(sample) / 100.0, 0.0, 1.0);
+                const qreal x = trendRect.left() + trendRect.width() * static_cast<qreal>(offset + i) /
+                                                       static_cast<qreal>(kWindow - 1);
+                const qreal y = trendRect.bottom() - ratio * trendRect.height();
+                if (!inSeg)
+                {
+                    path.moveTo(x, y);
+                    inSeg = true;
+                }
+                else
+                {
+                    path.lineTo(x, y);
+                }
+            }
+            if (!path.isEmpty())
+            {
+                CurveStyle curve;
+                curve.stroke = color;
+                curve.width = 1.75;
+                curve.showFill = false;
+                curve.showStroke = true;
+                p.setBrush(Qt::NoBrush);
+                drawCurvePath(p, path, curve);
+            }
+        }
+    }
+
+    p.restore();
 }
 }
